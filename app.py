@@ -71,7 +71,7 @@ uploaded_file = st.sidebar.file_uploader("Upload existing Macro CSV", type=["csv
 if uploaded_file is not None and st.session_state.macro_log.empty:
     loaded = pd.read_csv(uploaded_file)
     loaded["Date"] = pd.to_datetime(loaded["Date"]).dt.date
-    for col, default in [("Fibre", 0.0), ("Water", 0.0), ("Notes", "")]:
+    for col, default in [("Protein", 0.0), ("Carbs", 0.0), ("Fat", 0.0), ("Fibre", 0.0), ("Water", 0.0), ("Notes", "")]:
         if col not in loaded.columns:
             loaded[col] = default
     if "Calories" not in loaded.columns:
@@ -129,7 +129,7 @@ def edit_day_intake_modal():
         st.success(f"Saved! {est.summary} ({est.calories} kcal) — analyzed by `{used_model}`")
         st.rerun()
 
-# --- 6. Header & Button (No Icon) ---
+# --- 6. Header & Button ---
 head_col, btn_col = st.columns([3, 1.2])
 with head_col:
     st.title("Daily Macro & Weekly Averages")
@@ -143,6 +143,11 @@ df = st.session_state.macro_log.copy()
 if df.empty:
     st.info("No entries yet. Click **Edit Day Intake** above to scribble what you ate, or upload a CSV in the sidebar.")
     st.stop()
+
+# Ensure all required columns exist (prevents KeyError on old session data / CSVs)
+for col, default in [("Protein", 0.0), ("Carbs", 0.0), ("Fat", 0.0), ("Fibre", 0.0), ("Water", 0.0), ("Calories", 0), ("Notes", "")]:
+    if col not in df.columns:
+        df[col] = default
 
 df["Date"] = pd.to_datetime(df["Date"]).dt.date
 daily_df = df.groupby("Date", as_index=False).agg({
