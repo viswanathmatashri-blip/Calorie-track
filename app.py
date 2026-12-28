@@ -8,7 +8,15 @@ from pydantic import BaseModel
 
 st.set_page_config(page_title="Macro Tracker Dashboard", page_icon="🥗", layout="wide")
 
-# --- 1. Pydantic Schema for Guaranteed Structured Output from Gemini ---
+# --- 1. Fallback Model List ---
+FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite",
+]
+
+# --- 2. Pydantic Schema for Guaranteed Structured Output ---
 class MacroEstimate(BaseModel):
     protein_g: float
     carbs_g: float
@@ -16,30 +24,41 @@ class MacroEstimate(BaseModel):
     calories: int
     summary: str
 
-# --- 2. Initialize Gemini Client ---
+# --- 3. Initialize Gemini API Key ---
 api_key = st.secrets.get("GEMINI_API_KEY")
 if not api_key:
     st.warning("Add `GEMINI_API_KEY` in Streamlit Secrets (or sidebar) to enable AI food parsing.")
     api_key = st.sidebar.text_input("Or paste Gemini API Key", type="password")
 
-def analyze_food_with_gemini(food_text: str, key: str) -> MacroEstimate:
+def analyze_food_with_gemini(food_text: str, key: str) -> tuple[MacroEstimate, str]:
     client = genai.Client(api_key=key)
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=(
-            "Analyze the following food intake description and estimate the total macros "
-            "(protein_g, carbs_g, fat_g) and total calories. Give a brief 1-line summary of "
-            f"the breakdown.\n\nFood intake: {food_text}"
-        ),
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=MacroEstimate,
-            temperature=0.2,
-        ),
+    prompt = (
+        "Analyze the following food intake description and estimate the total macros "
+        "(protein_g, carbs_g, fat_g) and total calories. Give a brief 1-line summary of "
+        f"the breakdown.\n\nFood intake: {food_text}"
     )
-    return MacroEstimate.model_validate_json(response.text)
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=MacroEstimate,
+        temperature=0.2,
+    )
 
-# --- 3. Initialize Data Storage ---
+    last_error = None
+    for model_name in FALLBACK_MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=config,
+            )
+            return MacroEstimate.model_validate_json(response.text), model_name
+        except Exception as e:
+            last_error = e
+            continue
+
+    raise RuntimeError(f"All fallback models failed. Last error: {last_error}")
+
+# --- 4. Initialize Data Storage ---
 if "macro_log" not in st.session_state:
     st.session_state.macro_log = pd.DataFrame(
         columns=["Date", "Protein", "Carbs", "Fat", "Calories", "Notes"]
@@ -57,7 +76,7 @@ if uploaded_file is not None and st.session_state.macro_log.empty:
         loaded["Calories"] = (loaded["Protein"] * 4) + (loaded["Carbs"] * 4) + (loaded["Fat"] * 9)
     st.session_state.macro_log = loaded
 
-# --- 4. Modal Dialog for "Edit Day Intake" ---
+# --- 5. Modal Dialog for "Edit Day Intake" ---
 @st.dialog(f"✏️ Edit Day Intake ({date.today().strftime('%Y-%m-%d')})")
 def edit_day_intake_modal():
     target_date = st.date_input("Date", value=date.today())
@@ -82,7 +101,7 @@ def edit_day_intake_modal():
 
         with st.spinner("Gemini is calculating your macros..."):
             try:
-                est = analyze_food_with_gemini(scribble, api_key)
+                est, used_model = analyze_food_with_gemini(scribble, api_key)
             except Exception as e:
                 st.error(f"Gemini API error: {e}")
                 return
@@ -103,19 +122,19 @@ def edit_day_intake_modal():
             df_log = df_log[df_log["Date"] != target_date]
 
         st.session_state.macro_log = pd.concat([df_log, new_entry], ignore_index=True)
-        st.success(f"Saved! {est.summary} ({est.calories} kcal)")
+        st.success(f"Saved! {est.summary} ({est.calories} kcal) — analyzed by `{used_model}`")
         st.rerun()
 
-# --- 5. Header & Button ---
+# --- 6. Header & Button ---
 head_col, btn_col = st.columns([3, 1.2])
 with head_col:
     st.title("🥗 Daily Macro & Weekly Averages")
 with btn_col:
-    st.write("")  # Vertical align spacer
+    st.write("")
     if st.button(f"✏️ Edit Day Intake ({date.today().strftime('%b %d')})", type="primary", use_container_width=True):
         edit_day_intake_modal()
 
-# --- 6. Prepare Daily Data ---
+# --- 7. Prepare Daily Data ---
 df = st.session_state.macro_log.copy()
 if df.empty:
     st.info("No entries yet. Click **Edit Day Intake** above to scribble what you ate, or upload a CSV in the sidebar.")
@@ -152,7 +171,7 @@ weekly_data = pd.DataFrame({
     "Fat (g)": [round(w1_avg["Fat"], 1), round(w2_avg["Fat"], 1), round(w3_avg["Fat"], 1)],
 })
 
-# --- 7. KPI Cards ---
+# --- 8. KPI Cards ---
 st.subheader(f"Snapshot for {latest_date.strftime('%Y-%m-%d')} (vs. 3-Week Avg)")
 k1, k2, k3, k4 = st.columns(4)
 k1.metric("Calories", f"{int(today_row['Calories']):,} kcal", f"{int(today_row['Calories'] - w3_avg['Calories']):+d} kcal", delta_color="inverse")
@@ -165,7 +184,7 @@ if today_row["Notes"]:
 
 st.divider()
 
-# --- 8. Charts ---
+# --- 9. Charts ---
 col_left, col_right = st.columns([1, 1.4])
 
 with col_left:
@@ -196,7 +215,7 @@ with col_right:
     fig_bar.update_layout(xaxis_title="", yaxis_title="Grams per Day", legend_title="", margin=dict(t=10, b=10, l=10, r=10))
     st.plotly_chart(fig_bar, use_container_width=True)
 
-# --- 9. Summary Table & Download ---
+# --- 10. Summary Table & Download ---
 st.subheader("Weekly Summary Table")
 st.dataframe(weekly_data, hide_index=True, use_container_width=True)
 
