@@ -107,11 +107,7 @@ FALLBACK_MODELS = [
     "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
     "gemini-4-hydrogen",
-    "gemini-3.1-flash-lite"
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
+    "gemini-3.1-flash-lite",
 ]
 
 # --- 4. Pydantic Schema ---
@@ -124,13 +120,13 @@ class MacroEstimate(BaseModel):
     calories: int
     summary: str
 
-# --- 5. Initialize Gemini API Key ---
+# --- 5. Initialize API Key ---
 api_key = st.secrets.get("GEMINI_API_KEY")
 if not api_key:
-    st.warning("Add `GEMINI_API_KEY` in Streamlit Secrets (or sidebar) to enable AI food parsing.")
-    api_key = st.sidebar.text_input("Or paste Gemini API Key", type="password")
+    st.warning("Add your API key in Streamlit Secrets (or sidebar) to enable food parsing.")
+    api_key = st.sidebar.text_input("Or paste API Key", type="password")
 
-def analyze_food_with_gemini(food_text: str, key: str) -> tuple[MacroEstimate, str]:
+def analyze_food(food_text: str, key: str) -> MacroEstimate:
     client = genai.Client(api_key=key)
     prompt = (
         "Analyze the following food and water intake description and estimate the totals for: "
@@ -152,12 +148,12 @@ def analyze_food_with_gemini(food_text: str, key: str) -> tuple[MacroEstimate, s
                 contents=prompt,
                 config=config,
             )
-            return MacroEstimate.model_validate_json(response.text), model_name
+            return MacroEstimate.model_validate_json(response.text)
         except Exception as e:
             last_error = e
             continue
 
-    raise RuntimeError(f"All fallback models failed. Last error: {last_error}")
+    raise RuntimeError(f"Could not analyze intake right now. Please try again. ({last_error})")
 
 # --- 6. Load Data from Parquet ---
 df = load_log()
@@ -209,19 +205,19 @@ def edit_day_intake_modal():
         horizontal=True,
     )
 
-    if st.button("Analyze with Gemini & Save", type="primary", use_container_width=True):
+    if st.button("Analyze & Save", type="primary", use_container_width=True):
         if not api_key:
-            st.error("Please add your Gemini API key first.")
+            st.error("Please add your API key first.")
             return
         if not scribble.strip():
             st.warning("Type something you ate before analyzing.")
             return
 
-        with st.spinner("Gemini is calculating your macros..."):
+        with st.spinner("Calculating..."):
             try:
-                est, used_model = analyze_food_with_gemini(scribble, api_key)
+                est = analyze_food(scribble, api_key)
             except Exception as e:
-                st.error(f"Gemini API error: {e}")
+                st.error(f"Error: {e}")
                 return
 
         current_df = load_log()
@@ -242,7 +238,7 @@ def edit_day_intake_modal():
 
         updated_df = pd.concat([current_df, new_entry], ignore_index=True)
         save_log(updated_df)
-        st.success(f"Saved to Parquet! ({est.calories} kcal) — analyzed by `{used_model}`")
+        st.success(f"Saved! ({est.calories} kcal)")
         st.rerun()
 
 # --- 8. Header & Button ---
