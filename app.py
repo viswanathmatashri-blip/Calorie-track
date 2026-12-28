@@ -1,12 +1,11 @@
 import streamlit as st
 import pandas as pd
-import plotly.express as px
 from datetime import date, timedelta
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
-st.set_page_config(page_title="Macro Tracker Dashboard", page_icon="🥗", layout="wide")
+st.set_page_config(page_title="Macro Tracker Dashboard", layout="wide")
 
 # --- 1. Fallback Model List ---
 FALLBACK_MODELS = [
@@ -16,11 +15,13 @@ FALLBACK_MODELS = [
     "gemini-3.1-flash-lite",
 ]
 
-# --- 2. Pydantic Schema for Guaranteed Structured Output ---
+# --- 2. Pydantic Schema (includes Fibre & Water) ---
 class MacroEstimate(BaseModel):
     protein_g: float
     carbs_g: float
     fat_g: float
+    fibre_g: float
+    water_l: float
     calories: int
     summary: str
 
@@ -33,9 +34,10 @@ if not api_key:
 def analyze_food_with_gemini(food_text: str, key: str) -> tuple[MacroEstimate, str]:
     client = genai.Client(api_key=key)
     prompt = (
-        "Analyze the following food intake description and estimate the total macros "
-        "(protein_g, carbs_g, fat_g) and total calories. Give a brief 1-line summary of "
-        f"the breakdown.\n\nFood intake: {food_text}"
+        "Analyze the following food and water intake description and estimate the totals for: "
+        "protein_g, carbs_g, fat_g, fibre_g, water_l (litres of water/fluids consumed; 0 if not mentioned), "
+        "and total calories. Give a brief 1-line summary of the breakdown.\n\n"
+        f"Intake: {food_text}"
     )
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
@@ -59,30 +61,30 @@ def analyze_food_with_gemini(food_text: str, key: str) -> tuple[MacroEstimate, s
     raise RuntimeError(f"All fallback models failed. Last error: {last_error}")
 
 # --- 4. Initialize Data Storage ---
+EXPECTED_COLS = ["Date", "Protein", "Carbs", "Fat", "Fibre", "Water", "Calories", "Notes"]
 if "macro_log" not in st.session_state:
-    st.session_state.macro_log = pd.DataFrame(
-        columns=["Date", "Protein", "Carbs", "Fat", "Calories", "Notes"]
-    )
+    st.session_state.macro_log = pd.DataFrame(columns=EXPECTED_COLS)
 
 # Sidebar CSV Upload
-st.sidebar.header("📥 Data Source")
+st.sidebar.header("Data Source")
 uploaded_file = st.sidebar.file_uploader("Upload existing Macro CSV", type=["csv"])
 if uploaded_file is not None and st.session_state.macro_log.empty:
     loaded = pd.read_csv(uploaded_file)
     loaded["Date"] = pd.to_datetime(loaded["Date"]).dt.date
-    if "Notes" not in loaded.columns:
-        loaded["Notes"] = ""
+    for col, default in [("Fibre", 0.0), ("Water", 0.0), ("Notes", "")]:
+        if col not in loaded.columns:
+            loaded[col] = default
     if "Calories" not in loaded.columns:
         loaded["Calories"] = (loaded["Protein"] * 4) + (loaded["Carbs"] * 4) + (loaded["Fat"] * 9)
-    st.session_state.macro_log = loaded
+    st.session_state.macro_log = loaded[EXPECTED_COLS]
 
 # --- 5. Modal Dialog for "Edit Day Intake" ---
-@st.dialog(f"✏️ Edit Day Intake ({date.today().strftime('%Y-%m-%d')})")
+@st.dialog(f"Edit Day Intake ({date.today().strftime('%Y-%m-%d')})")
 def edit_day_intake_modal():
     target_date = st.date_input("Date", value=date.today())
     scribble = st.text_area(
-        "Scribble what you ate today:",
-        placeholder="e.g., Morning: 2 dosas with chutney & filter coffee. Lunch: 1 cup rice, 150g chicken curry. Evening: 1 banana & protein shake.",
+        "Scribble what you ate and drank today:",
+        placeholder="e.g., 2 dosas with sambar, 150g grilled chicken, 1 cup rice, 1 banana, 2.5L water.",
         height=140,
     )
     mode = st.radio(
@@ -91,7 +93,7 @@ def edit_day_intake_modal():
         horizontal=True,
     )
 
-    if st.button("✨ Analyze with Gemini & Save", type="primary", use_container_width=True):
+    if st.button("Analyze with Gemini & Save", type="primary", use_container_width=True):
         if not api_key:
             st.error("Please add your Gemini API key first.")
             return
@@ -114,6 +116,8 @@ def edit_day_intake_modal():
             "Protein": round(est.protein_g, 1),
             "Carbs": round(est.carbs_g, 1),
             "Fat": round(est.fat_g, 1),
+            "Fibre": round(est.fibre_g, 1),
+            "Water": round(est.water_l, 2),
             "Calories": int(est.calories),
             "Notes": est.summary,
         }])
@@ -125,13 +129,13 @@ def edit_day_intake_modal():
         st.success(f"Saved! {est.summary} ({est.calories} kcal) — analyzed by `{used_model}`")
         st.rerun()
 
-# --- 6. Header & Button ---
+# --- 6. Header & Button (No Icon) ---
 head_col, btn_col = st.columns([3, 1.2])
 with head_col:
-    st.title("🥗 Daily Macro & Weekly Averages")
+    st.title("Daily Macro & Weekly Averages")
 with btn_col:
     st.write("")
-    if st.button(f"✏️ Edit Day Intake ({date.today().strftime('%b %d')})", type="primary", use_container_width=True):
+    if st.button(f"Edit Day Intake ({date.today().strftime('%b %d')})", type="primary", use_container_width=True):
         edit_day_intake_modal()
 
 # --- 7. Prepare Daily Data ---
@@ -145,6 +149,8 @@ daily_df = df.groupby("Date", as_index=False).agg({
     "Protein": "sum",
     "Carbs": "sum",
     "Fat": "sum",
+    "Fibre": "sum",
+    "Water": "sum",
     "Calories": "sum",
     "Notes": lambda x: " | ".join(filter(None, x.astype(str))),
 })
@@ -157,7 +163,7 @@ today_row = daily_df[daily_df["Date"] == latest_date].iloc[0]
 def get_avg(days):
     cutoff = latest_date - timedelta(days=days - 1)
     subset = daily_df[daily_df["Date"] >= cutoff]
-    return subset[["Calories", "Protein", "Carbs", "Fat"]].mean()
+    return subset[["Calories", "Protein", "Carbs", "Fat", "Fibre", "Water"]].mean()
 
 w1_avg = get_avg(7)
 w2_avg = get_avg(14)
@@ -169,59 +175,53 @@ weekly_data = pd.DataFrame({
     "Protein (g)": [round(w1_avg["Protein"], 1), round(w2_avg["Protein"], 1), round(w3_avg["Protein"], 1)],
     "Carbs (g)": [round(w1_avg["Carbs"], 1), round(w2_avg["Carbs"], 1), round(w3_avg["Carbs"], 1)],
     "Fat (g)": [round(w1_avg["Fat"], 1), round(w2_avg["Fat"], 1), round(w3_avg["Fat"], 1)],
+    "Fibre (g)": [round(w1_avg["Fibre"], 1), round(w2_avg["Fibre"], 1), round(w3_avg["Fibre"], 1)],
+    "Water (L)": [round(w1_avg["Water"], 2), round(w2_avg["Water"], 2), round(w3_avg["Water"], 2)],
 })
 
-# --- 8. KPI Cards ---
-st.subheader(f"Snapshot for {latest_date.strftime('%Y-%m-%d')} (vs. 3-Week Avg)")
-k1, k2, k3, k4 = st.columns(4)
-k1.metric("Calories", f"{int(today_row['Calories']):,} kcal", f"{int(today_row['Calories'] - w3_avg['Calories']):+d} kcal", delta_color="inverse")
-k2.metric("Protein", f"{today_row['Protein']:.0f} g", f"{today_row['Protein'] - w3_avg['Protein']:+.1f} g")
-k3.metric("Carbs", f"{today_row['Carbs']:.0f} g", f"{today_row['Carbs'] - w3_avg['Carbs']:+.1f} g", delta_color="inverse")
-k4.metric("Fat", f"{today_row['Fat']:.0f} g", f"{today_row['Fat'] - w3_avg['Fat']:+.1f} g", delta_color="inverse")
+# --- 8. Split Screen Layout (Left Half: Tiles | Right Half: Summary Table) ---
+left_half, right_half = st.columns(2, gap="large")
 
-if today_row["Notes"]:
-    st.caption(f"**AI Breakdown:** {today_row['Notes']}")
+with left_half:
+    st.subheader("Daily Intake")
+    # Date Tile
+    with st.container(border=True):
+        st.metric("Date", latest_date.strftime("%Y-%m-%d"))
 
-st.divider()
+    # Row 1: Calorie, Protein, Carbs
+    t1, t2, t3 = st.columns(3)
+    with t1:
+        with st.container(border=True):
+            st.metric("Calorie", f"{int(today_row['Calories']):,} kcal", f"{int(today_row['Calories'] - w3_avg['Calories']):+d} kcal", delta_color="inverse")
+    with t2:
+        with st.container(border=True):
+            st.metric("Protein", f"{today_row['Protein']:.1f} g", f"{today_row['Protein'] - w3_avg['Protein']:+.1f} g")
+    with t3:
+        with st.container(border=True):
+            st.metric("Carbs", f"{today_row['Carbs']:.1f} g", f"{today_row['Carbs'] - w3_avg['Carbs']:+.1f} g", delta_color="inverse")
 
-# --- 9. Charts ---
-col_left, col_right = st.columns([1, 1.4])
+    # Row 2: Fat, Fibre, Water
+    t4, t5, t6 = st.columns(3)
+    with t4:
+        with st.container(border=True):
+            st.metric("Fat", f"{today_row['Fat']:.1f} g", f"{today_row['Fat'] - w3_avg['Fat']:+.1f} g", delta_color="inverse")
+    with t5:
+        with st.container(border=True):
+            st.metric("Fibre", f"{today_row['Fibre']:.1f} g", f"{today_row['Fibre'] - w3_avg['Fibre']:+.1f} g")
+    with t6:
+        with st.container(border=True):
+            st.metric("Water", f"{today_row['Water']:.2f} L", f"{today_row['Water'] - w3_avg['Water']:+.2f} L")
 
-with col_left:
-    st.subheader("Today's Macro Split (% of Calories)")
-    split_df = pd.DataFrame({
-        "Macro": ["Protein", "Carbs", "Fat"],
-        "Calories": [today_row["Protein"] * 4, today_row["Carbs"] * 4, today_row["Fat"] * 9],
-    })
-    fig_donut = px.pie(
-        split_df, names="Macro", values="Calories", hole=0.55,
-        color="Macro",
-        color_discrete_map={"Protein": "#2E86AB", "Carbs": "#F6AE2D", "Fat": "#F26419"},
+    if today_row["Notes"]:
+        st.caption(f"**AI Breakdown:** {today_row['Notes']}")
+
+with right_half:
+    st.subheader("Weekly Summary Table")
+    st.dataframe(weekly_data, hide_index=True, use_container_width=True)
+
+    st.download_button(
+        label="Download Updated Log as CSV",
+        data=daily_df.assign(Date=daily_df["Date"].dt.strftime("%Y-%m-%d")).to_csv(index=False).encode("utf-8"),
+        file_name="macro_log.csv",
+        mime="text/csv",
     )
-    fig_donut.update_traces(textinfo="percent+label", textfont_size=14)
-    fig_donut.update_layout(showlegend=False, margin=dict(t=10, b=10, l=10, r=10))
-    st.plotly_chart(fig_donut, use_container_width=True)
-
-with col_right:
-    st.subheader("Rolling Averages Comparison (g/day)")
-    melted = weekly_data.melt(
-        id_vars="Period", value_vars=["Protein (g)", "Carbs (g)", "Fat (g)"],
-        var_name="Macro", value_name="Grams",
-    )
-    fig_bar = px.bar(
-        melted, x="Period", y="Grams", color="Macro", barmode="group",
-        color_discrete_map={"Protein (g)": "#2E86AB", "Carbs (g)": "#F6AE2D", "Fat (g)": "#F26419"},
-    )
-    fig_bar.update_layout(xaxis_title="", yaxis_title="Grams per Day", legend_title="", margin=dict(t=10, b=10, l=10, r=10))
-    st.plotly_chart(fig_bar, use_container_width=True)
-
-# --- 10. Summary Table & Download ---
-st.subheader("Weekly Summary Table")
-st.dataframe(weekly_data, hide_index=True, use_container_width=True)
-
-st.download_button(
-    label="⬇️ Download Updated Log as CSV",
-    data=daily_df.assign(Date=daily_df["Date"].dt.strftime("%Y-%m-%d")).to_csv(index=False).encode("utf-8"),
-    file_name="macro_log.csv",
-    mime="text/csv",
-)
