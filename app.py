@@ -69,6 +69,25 @@ st.markdown(
         [data-testid="stFileUploaderDropzone"]:hover {
             background-color: #4B5158 !important;
         }
+        /* Expander header ("Create Profile ID") -> Date tile grey (#5A6068) with white text */
+        [data-testid="stExpander"] summary,
+        [data-testid="stExpander"] details > summary {
+            background-color: #5A6068 !important;
+            border: 1px solid #43484E !important;
+            border-radius: 8px !important;
+            color: #FFFFFF !important;
+        }
+        [data-testid="stExpander"] summary *,
+        [data-testid="stExpander"] summary svg {
+            color: #FFFFFF !important;
+            fill: #FFFFFF !important;
+        }
+        [data-testid="stExpander"] summary:hover {
+            background-color: #4B5158 !important;
+        }
+        [data-testid="stExpander"] [data-testid="stExpanderDetails"] {
+            background-color: #A6A9A3 !important;
+        }
     </style>
     """,
     unsafe_allow_html=True,
