@@ -73,12 +73,12 @@ def save_log(df: pd.DataFrame):
 # --- 2. Color Palette for Tiles (Matched to #B9BBB6 Rhino BG) ---
 TILE_COLORS = {
     "Date":    {"bg": "#808588", "border": "#5D6265", "accent": "#F3F4F6", "text": "#FFFFFF", "sub": "#E5E7EB"},  # Lava
-    "Calorie": {"bg": "#A59C94", "border": "#7A7068", "accent": "#FDF8F5", "text": "#FFFFFF", "sub": "#F3ECE6"},  # Iron (warm)
-    "Protein": {"bg": "#9897A9", "border": "#6F6E82", "accent": "#F5F5FA", "text": "#FFFFFF", "sub": "#E8E8F0"},  # Coin (cool slate-violet)
-    "Carbs":   {"bg": "#D7D2CB", "border": "#9A938A", "accent": "#3F3A34", "text": "#111827", "sub": "#374151"},  # Bone (light warm)
-    "Fat":     {"bg": "#979788", "border": "#6F6F60", "accent": "#F7F7F0", "text": "#FFFFFF", "sub": "#EAEAE0"},  # Trout (olive-grey)
-    "Fibre":   {"bg": "#898D86", "border": "#636760", "accent": "#F3F5F2", "text": "#FFFFFF", "sub": "#E4E8E2"},  # Echo (sage-grey)
-    "Water":   {"bg": "#818380", "border": "#5B5D5A", "accent": "#F2F4F2", "text": "#FFFFFF", "sub": "#E3E6E3"},  # Seal (charcoal-grey)
+    "Calorie": {"bg": "#A59C94", "border": "#7A7068", "accent": "#FDF8F5", "text": "#FFFFFF", "sub": "#F3ECE6"},  # Iron
+    "Protein": {"bg": "#9897A9", "border": "#6F6E82", "accent": "#F5F5FA", "text": "#FFFFFF", "sub": "#E8E8F0"},  # Coin
+    "Carbs":   {"bg": "#808588", "border": "#5D6265", "accent": "#F3F4F6", "text": "#FFFFFF", "sub": "#E5E7EB"},  # Lava
+    "Fat":     {"bg": "#979788", "border": "#6F6F60", "accent": "#F7F7F0", "text": "#FFFFFF", "sub": "#EAEAE0"},  # Trout
+    "Fibre":   {"bg": "#898D86", "border": "#636760", "accent": "#F3F5F2", "text": "#FFFFFF", "sub": "#E4E8E2"},  # Echo
+    "Water":   {"bg": "#818380", "border": "#5B5D5A", "accent": "#F2F4F2", "text": "#FFFFFF", "sub": "#E3E6E3"},  # Seal
 }
 
 def render_tile(label: str, value: str, subtext: str = ""):
