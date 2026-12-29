@@ -1,6 +1,8 @@
 import base64
 import io
+import json
 import os
+import re
 from datetime import date, timedelta
 
 import pandas as pd
@@ -72,31 +74,38 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-PARQUET_FILE = "macro_log.parquet"
-DEFAULT_PROFILE = "Default"  # Change this to your name if you want existing rows assigned to it
 GUEST_PROFILE = "Guest"
-EXPECTED_COLS = [
-    "Profile",
-    "Date",
-    "Protein",
-    "Carbs",
-    "Fat",
-    "Fibre",
-    "Water",
-    "Calories",
-    "Notes",
-    "FoodInput",
-]
+LEGACY_LOCAL_PARQUET = "macro_log.parquet"
+EXPECTED_COLS = ["Date", "Protein", "Carbs", "Fat", "Fibre", "Water", "Calories", "Notes", "FoodInput"]
 
 
-def _normalize_df(df: pd.DataFrame, default_profile: str = DEFAULT_PROFILE) -> pd.DataFrame:
+def slugify_profile(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", name.strip().lower()).strip("_")
+    return slug or "profile"
+
+
+def profile_local_path(profile: str) -> str:
+    return f"macro_log_{slugify_profile(profile)}.parquet"
+
+
+def profile_github_path(profile: str) -> str:
+    base_dir = (st.secrets.get("GITHUB_DATA_DIR") or os.getenv("GITHUB_DATA_DIR") or "data").strip("/")
+    return f"{base_dir}/macro_log_{slugify_profile(profile)}.parquet"
+
+
+def profiles_index_github_path() -> str:
+    base_dir = (st.secrets.get("GITHUB_DATA_DIR") or os.getenv("GITHUB_DATA_DIR") or "data").strip("/")
+    return f"{base_dir}/profiles.json"
+
+
+def legacy_github_path() -> str:
+    return st.secrets.get("GITHUB_DATA_PATH") or os.getenv("GITHUB_DATA_PATH") or "data/macro_log.parquet"
+
+
+def _normalize_df(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame(columns=EXPECTED_COLS)
     out = df.copy()
-    if "Profile" not in out.columns:
-        out["Profile"] = default_profile
-    out["Profile"] = out["Profile"].fillna(default_profile).astype(str).str.strip()
-    out.loc[out["Profile"] == "", "Profile"] = default_profile
     out["Date"] = pd.to_datetime(out["Date"], errors="coerce").dt.date
     for col, default in [
         ("Protein", 0.0),
@@ -129,28 +138,12 @@ def _df_to_parquet_bytes(df: pd.DataFrame) -> bytes:
     return buf.getvalue()
 
 
-# --- 1. Local Parquet Load & Save Helpers ---
-def load_log_local() -> pd.DataFrame:
-    if os.path.exists(PARQUET_FILE):
-        return _normalize_df(pd.read_parquet(PARQUET_FILE))
-    return pd.DataFrame(columns=EXPECTED_COLS)
-
-
-def save_log_local(df: pd.DataFrame) -> None:
-    parent = os.path.dirname(PARQUET_FILE)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with open(PARQUET_FILE, "wb") as f:
-        f.write(_df_to_parquet_bytes(df))
-
-
-# --- 1b. GitHub Contents API Persistence ---
+# --- 1. GitHub Contents API Helpers ---
 def _github_cfg():
     token = st.secrets.get("GITHUB_TOKEN") or os.getenv("GITHUB_TOKEN")
     repo = st.secrets.get("GITHUB_REPO") or os.getenv("GITHUB_REPO", "viswanathmatashri-blip/Calorie-track")
     branch = st.secrets.get("GITHUB_BRANCH") or os.getenv("GITHUB_BRANCH", "main")
-    path = st.secrets.get("GITHUB_DATA_PATH") or os.getenv("GITHUB_DATA_PATH", "data/macro_log.parquet")
-    return token, repo, branch, path
+    return token, repo, branch
 
 
 def _gh_headers(token: str) -> dict:
@@ -161,83 +154,169 @@ def _gh_headers(token: str) -> dict:
     }
 
 
-def fetch_github_log() -> tuple[pd.DataFrame, str | None, bool]:
-    """Returns (df, sha, synced_from_github)."""
-    token, repo, branch, path = _github_cfg()
+def gh_get_file(path: str) -> tuple[bytes | None, str | None]:
+    token, repo, branch = _github_cfg()
     if not token:
-        return load_log_local(), None, False
-
+        return None, None
     url = f"https://api.github.com/repos/{repo}/contents/{path}"
     r = requests.get(url, headers=_gh_headers(token), params={"ref": branch}, timeout=15)
     if r.status_code == 404:
-        return pd.DataFrame(columns=EXPECTED_COLS), None, True
+        return None, None
     r.raise_for_status()
-
     payload = r.json()
-    raw = base64.b64decode(payload["content"])
-    df = _normalize_df(pd.read_parquet(io.BytesIO(raw)))
-    return df, payload.get("sha"), True
+    return base64.b64decode(payload["content"]), payload.get("sha")
 
 
-def persist_log(df: pd.DataFrame, note: str = "Update macro log") -> tuple[bool, str]:
-    """Saves locally and commits to GitHub when GITHUB_TOKEN is configured."""
-    normalized = _normalize_df(df)
-    save_log_local(normalized)
-
-    token, repo, branch, path = _github_cfg()
+def gh_put_file(path: str, content_bytes: bytes, sha: str | None, note: str) -> tuple[bool, str | None, str]:
+    token, repo, branch = _github_cfg()
     if not token:
-        return True, "Saved locally (GITHUB_TOKEN not set)."
+        return True, sha, "Saved locally (GITHUB_TOKEN not set)."
 
-    encoded = base64.b64encode(_df_to_parquet_bytes(normalized)).decode("ascii")
+    encoded = base64.b64encode(content_bytes).decode("ascii")
     url = f"https://api.github.com/repos/{repo}/contents/{path}"
     headers = _gh_headers(token)
-    sha = st.session_state.get("parquet_sha")
+    cur_sha = sha
 
     for _ in range(3):
         body = {"message": note, "content": encoded, "branch": branch}
-        if sha:
-            body["sha"] = sha
+        if cur_sha:
+            body["sha"] = cur_sha
         r = requests.put(url, headers=headers, json=body, timeout=20)
         if r.status_code == 409:
-            _, latest_sha, _ = fetch_github_log()
-            sha = latest_sha
+            _, cur_sha = gh_get_file(path)
             continue
         if r.status_code in (200, 201):
             new_sha = r.json().get("content", {}).get("sha")
-            st.session_state["parquet_sha"] = new_sha
-            return True, f"Synced to GitHub ({path})."
-        return False, f"GitHub sync failed ({r.status_code}): {r.text[:200]}"
+            return True, new_sha, f"Synced to GitHub ({path})."
+        return False, cur_sha, f"GitHub sync failed ({r.status_code}): {r.text[:200]}"
 
-    return False, "GitHub sync conflicted after retries."
+    return False, cur_sha, "GitHub sync conflicted after retries."
 
 
-def init_log_state() -> pd.DataFrame:
-    if "macro_df" not in st.session_state or "parquet_sha" not in st.session_state:
+def gh_delete_file(path: str, sha: str | None, note: str) -> tuple[bool, str]:
+    token, repo, branch = _github_cfg()
+    if not token:
+        return True, "Removed locally."
+    if not sha:
+        _, sha = gh_get_file(path)
+    if not sha:
+        return True, "Already absent on GitHub."
+    url = f"https://api.github.com/repos/{repo}/contents/{path}"
+    r = requests.delete(
+        url,
+        headers=_gh_headers(token),
+        json={"message": note, "sha": sha, "branch": branch},
+        timeout=20,
+    )
+    if r.status_code in (200, 404):
+        return True, f"Deleted {path} on GitHub."
+    return False, f"Delete failed ({r.status_code}): {r.text[:200]}"
+
+
+# --- 2. Profile Index & Per-Profile Parquet I/O ---
+def load_profiles_index() -> tuple[list[str], str | None]:
+    raw, sha = gh_get_file(profiles_index_github_path())
+    if raw is not None:
+        data = json.loads(raw.decode("utf-8"))
+        names = [str(n).strip() for n in data.get("profiles", []) if str(n).strip() and str(n).strip() != GUEST_PROFILE]
+        return sorted(set(names)), sha
+
+    local_idx = "profiles.json"
+    if os.path.exists(local_idx):
+        with open(local_idx, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        names = [str(n).strip() for n in data.get("profiles", []) if str(n).strip() and str(n).strip() != GUEST_PROFILE]
+        return sorted(set(names)), None
+    return [], None
+
+
+def save_profiles_index(profiles: list[str]) -> str:
+    clean = sorted({p.strip() for p in profiles if p.strip() and p.strip() != GUEST_PROFILE})
+    payload = json.dumps({"profiles": clean}, indent=2).encode("utf-8")
+    with open("profiles.json", "wb") as f:
+        f.write(payload)
+    sha = st.session_state.get("profiles_sha")
+    ok, new_sha, msg = gh_put_file(profiles_index_github_path(), payload, sha, "Update profiles index")
+    st.session_state["profiles_sha"] = new_sha
+    return msg
+
+
+def load_profile_df(profile: str) -> tuple[pd.DataFrame, str | None, str]:
+    local_path = profile_local_path(profile)
+    gh_path = profile_github_path(profile)
+
+    try:
+        raw, sha = gh_get_file(gh_path)
+        if raw is not None:
+            df = _normalize_df(pd.read_parquet(io.BytesIO(raw)))
+            with open(local_path, "wb") as f:
+                f.write(_df_to_parquet_bytes(df))
+            return df, sha, f"Synced ({gh_path})"
+    except Exception as e:
+        if os.path.exists(local_path):
+            return _normalize_df(pd.read_parquet(local_path)), None, f"Local fallback ({e})"
+        return pd.DataFrame(columns=EXPECTED_COLS), None, f"GitHub error: {e}"
+
+    if os.path.exists(local_path):
+        return _normalize_df(pd.read_parquet(local_path)), None, f"Local ({local_path})"
+    return pd.DataFrame(columns=EXPECTED_COLS), None, f"New ({gh_path})"
+
+
+def save_profile_df(profile: str, df: pd.DataFrame, note: str = "Update macro log") -> tuple[bool, str]:
+    normalized = _normalize_df(df)
+    local_path = profile_local_path(profile)
+    with open(local_path, "wb") as f:
+        f.write(_df_to_parquet_bytes(normalized))
+
+    gh_path = profile_github_path(profile)
+    sha_map = st.session_state.setdefault("profile_shas", {})
+    ok, new_sha, msg = gh_put_file(gh_path, _df_to_parquet_bytes(normalized), sha_map.get(profile), note)
+    sha_map[profile] = new_sha
+    return ok, msg
+
+
+def get_legacy_unassigned_df() -> tuple[pd.DataFrame, str | None, str]:
+    """Loads any legacy/unassigned macro_log.parquet not yet allocated to a profile ID."""
+    try:
+        raw, sha = gh_get_file(legacy_github_path())
+        if raw is not None:
+            df = _normalize_df(pd.read_parquet(io.BytesIO(raw)))
+            if not df.empty:
+                return df, sha, f"GitHub ({legacy_github_path()})"
+    except Exception:
+        pass
+
+    if os.path.exists(LEGACY_LOCAL_PARQUET):
+        df = _normalize_df(pd.read_parquet(LEGACY_LOCAL_PARQUET))
+        if not df.empty:
+            return df, None, f"Local ({LEGACY_LOCAL_PARQUET})"
+    return pd.DataFrame(columns=EXPECTED_COLS), None, ""
+
+
+def init_state():
+    if "profiles" not in st.session_state:
         try:
-            df_init, sha_init, synced = fetch_github_log()
-            save_log_local(df_init)
-            st.session_state["macro_df"] = df_init
-            st.session_state["parquet_sha"] = sha_init
-            st.session_state["gh_status"] = "Synced with GitHub." if synced else "Local only (no token)."
-        except Exception as e:
-            st.session_state["macro_df"] = load_log_local()
-            st.session_state["parquet_sha"] = None
-            st.session_state["gh_status"] = f"GitHub load error: {e}"
+            names, idx_sha = load_profiles_index()
+        except Exception:
+            names, idx_sha = [], None
+        st.session_state["profiles"] = names
+        st.session_state["profiles_sha"] = idx_sha
+
     if "guest_df" not in st.session_state:
         st.session_state["guest_df"] = pd.DataFrame(columns=EXPECTED_COLS)
-    if "profiles" not in st.session_state:
-        saved_profiles = sorted(
-            {p for p in st.session_state["macro_df"]["Profile"].dropna().astype(str).str.strip().tolist() if p and p != GUEST_PROFILE}
-        )
-        if DEFAULT_PROFILE not in saved_profiles:
-            saved_profiles.insert(0, DEFAULT_PROFILE)
-        st.session_state["profiles"] = saved_profiles
+
+    st.session_state.setdefault("profile_dfs", {})
+    st.session_state.setdefault("profile_shas", {})
+    st.session_state.setdefault("profile_status", {})
+
     if "active_profile" not in st.session_state:
-        st.session_state["active_profile"] = st.session_state["profiles"][0]
-    return st.session_state["macro_df"]
+        if st.session_state["profiles"]:
+            st.session_state["active_profile"] = st.session_state["profiles"][0]
+        else:
+            st.session_state["active_profile"] = GUEST_PROFILE
 
 
-# --- 2. Color Palette for Tiles (Toned-Down / Muted Version) ---
+# --- 3. Color Palette for Tiles (Toned-Down / Muted Version) ---
 TILE_COLORS = {
     "Date": {"bg": "#5A6068", "border": "#43484E", "accent": "#E5E7EB", "text": "#FFFFFF", "sub": "#D1D5DB"},
     "Calorie": {"bg": "#C28E2C", "border": "#9E7221", "accent": "#FEF3C7", "text": "#FFFFFF", "sub": "#FDE68A"},
@@ -311,7 +390,7 @@ def render_macro_dashboard(
         render_tile("Water", f"{stats['Water']:.2f} L", delta)
 
 
-# --- 3. Fallback Model List ---
+# --- 4. Fallback Model List ---
 FALLBACK_MODELS = [
     "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
@@ -320,7 +399,7 @@ FALLBACK_MODELS = [
 ]
 
 
-# --- 4. Pydantic Schema ---
+# --- 5. Pydantic Schema ---
 class MacroEstimate(BaseModel):
     protein_g: float
     carbs_g: float
@@ -331,7 +410,7 @@ class MacroEstimate(BaseModel):
     summary: str
 
 
-# --- 5. Initialize API Key ---
+# --- 6. Initialize API Key ---
 api_key = st.secrets.get("GEMINI_API_KEY")
 if not api_key:
     st.warning("Add your API key in Streamlit Secrets (or sidebar) to enable food parsing.")
@@ -368,10 +447,9 @@ def analyze_food(food_text: str, key: str) -> MacroEstimate:
     raise RuntimeError(f"Could not analyze intake right now. Please try again. ({last_error})")
 
 
-# --- 6. Load Data (GitHub-backed with local fallback) ---
-all_df = init_log_state()
+# --- 7. Init State & Profile Switcher ---
+init_state()
 
-# --- 6b. Sidebar Profile Switcher & Creation ---
 st.sidebar.header("Profile")
 profile_options = st.session_state["profiles"] + [GUEST_PROFILE]
 if st.session_state["active_profile"] not in profile_options:
@@ -385,55 +463,78 @@ selected_profile = st.sidebar.selectbox(
 st.session_state["active_profile"] = selected_profile
 is_guest = selected_profile == GUEST_PROFILE
 
-with st.sidebar.expander("Create New Profile"):
-    new_profile_name = st.text_input("Enter name", placeholder="e.g., Priya, Arun")
+legacy_df, legacy_sha, legacy_src = get_legacy_unassigned_df()
+
+with st.sidebar.expander("Create Profile ID"):
+    new_profile_name = st.text_input("Enter name", placeholder="")
+    allocate_legacy = False
+    remove_legacy_after = False
+    if not legacy_df.empty:
+        st.caption(f"Found {len(legacy_df)} unassigned rows in {legacy_src}.")
+        allocate_legacy = st.checkbox("Allocate existing Parquet data to this ID", value=True)
+        if allocate_legacy:
+            remove_legacy_after = st.checkbox("Move (delete legacy file after allocating)", value=True)
+
     if st.button("Create Profile", use_container_width=True):
         clean_name = new_profile_name.strip()
         if not clean_name:
-            st.warning("Enter a valid name.")
+            st.warning("Enter a name.")
         elif clean_name.lower() == GUEST_PROFILE.lower():
-            st.warning("Guest is already available in the dropdown.")
-        elif clean_name not in st.session_state["profiles"]:
-            st.session_state["profiles"].append(clean_name)
-            st.session_state["profiles"] = sorted(st.session_state["profiles"])
-            st.session_state["active_profile"] = clean_name
-            st.rerun()
+            st.warning("Guest is already in the list.")
         else:
+            profiles = list(st.session_state["profiles"])
+            if clean_name not in profiles:
+                profiles.append(clean_name)
+                profiles = sorted(profiles)
+                st.session_state["profiles"] = profiles
+                save_profiles_index(profiles)
+
+            existing_df, sha_val, status_msg = load_profile_df(clean_name)
+            st.session_state["profile_shas"][clean_name] = sha_val
+
+            if allocate_legacy and not legacy_df.empty:
+                merged = _normalize_df(pd.concat([existing_df, legacy_df], ignore_index=True))
+                ok, msg = save_profile_df(clean_name, merged, note=f"Allocate legacy Parquet to {clean_name}")
+                st.session_state["profile_dfs"][clean_name] = merged
+                st.session_state["profile_status"][clean_name] = msg
+                if ok and remove_legacy_after:
+                    if os.path.exists(LEGACY_LOCAL_PARQUET):
+                        os.remove(LEGACY_LOCAL_PARQUET)
+                    if legacy_sha:
+                        gh_delete_file(legacy_github_path(), legacy_sha, f"Move legacy Parquet to {clean_name}")
+            else:
+                if clean_name not in st.session_state["profile_dfs"]:
+                    save_profile_df(clean_name, existing_df, note=f"Create profile {clean_name}")
+                    st.session_state["profile_dfs"][clean_name] = existing_df
+                    st.session_state["profile_status"][clean_name] = status_msg
+
             st.session_state["active_profile"] = clean_name
             st.rerun()
 
+# Load active profile DataFrame
 if is_guest:
-    df = _normalize_df(st.session_state["guest_df"], default_profile=GUEST_PROFILE)
-    st.sidebar.info("Guest mode: entries stay in this session only and are not saved to GitHub.")
+    df = _normalize_df(st.session_state["guest_df"])
+    status_text = "Guest (session only)"
 else:
-    df = _normalize_df(all_df[all_df["Profile"] == selected_profile], default_profile=selected_profile)
+    if selected_profile not in st.session_state["profile_dfs"]:
+        loaded_df, sha_val, status_msg = load_profile_df(selected_profile)
+        st.session_state["profile_dfs"][selected_profile] = loaded_df
+        st.session_state["profile_shas"][selected_profile] = sha_val
+        st.session_state["profile_status"][selected_profile] = status_msg
+    df = _normalize_df(st.session_state["profile_dfs"][selected_profile])
+    status_text = st.session_state["profile_status"].get(selected_profile, "Ready")
 
 st.sidebar.divider()
 st.sidebar.header("Date & Data")
 selected_date = st.sidebar.date_input("Selected Day", value=date.today())
-st.sidebar.caption(
-    f"Storage: {'Guest (temporary)' if is_guest else st.session_state.get('gh_status', 'Ready')} "
-    f"({len(df)} rows for {selected_profile})"
-)
+st.sidebar.caption(f"{status_text} • {len(df)} rows")
 
-if not is_guest and st.sidebar.button("Reload from GitHub", use_container_width=True):
-    try:
-        df_gh, sha_gh, _ = fetch_github_log()
-        save_log_local(df_gh)
-        st.session_state["macro_df"] = df_gh
-        st.session_state["parquet_sha"] = sha_gh
-        st.session_state["gh_status"] = "Synced with GitHub."
-        saved_profiles = sorted(
-            {p for p in df_gh["Profile"].dropna().astype(str).str.strip().tolist() if p and p != GUEST_PROFILE}
-        )
-        for p in st.session_state["profiles"]:
-            if p not in saved_profiles:
-                saved_profiles.append(p)
-        st.session_state["profiles"] = sorted(saved_profiles)
-        st.sidebar.success("Reloaded latest Parquet from GitHub.")
-        st.rerun()
-    except Exception as e:
-        st.sidebar.error(f"Reload failed: {e}")
+if not is_guest and st.sidebar.button("Reload Profile from GitHub", use_container_width=True):
+    loaded_df, sha_val, status_msg = load_profile_df(selected_profile)
+    st.session_state["profile_dfs"][selected_profile] = loaded_df
+    st.session_state["profile_shas"][selected_profile] = sha_val
+    st.session_state["profile_status"][selected_profile] = status_msg
+    st.rerun()
 
 st.sidebar.divider()
 st.sidebar.subheader("Import CSV")
@@ -442,60 +543,37 @@ if uploaded_file is not None:
     if st.sidebar.button(f"Import CSV into {selected_profile}", use_container_width=True):
         loaded = pd.read_csv(uploaded_file)
         loaded["Date"] = pd.to_datetime(loaded["Date"]).dt.date
-        if "Profile" not in loaded.columns:
-            loaded["Profile"] = selected_profile
-        for col, default in [
-            ("Protein", 0.0),
-            ("Carbs", 0.0),
-            ("Fat", 0.0),
-            ("Fibre", 0.0),
-            ("Water", 0.0),
-            ("Notes", ""),
-            ("FoodInput", ""),
-        ]:
-            if col not in loaded.columns:
-                loaded[col] = default
         if "Calories" not in loaded.columns:
-            loaded["Calories"] = (loaded["Protein"] * 4) + (loaded["Carbs"] * 4) + (loaded["Fat"] * 9)
-
+            p = pd.to_numeric(loaded.get("Protein", 0.0), errors="coerce").fillna(0.0)
+            c = pd.to_numeric(loaded.get("Carbs", 0.0), errors="coerce").fillna(0.0)
+            f = pd.to_numeric(loaded.get("Fat", 0.0), errors="coerce").fillna(0.0)
+            loaded["Calories"] = (p * 4) + (c * 4) + (f * 9)
+        merged = _normalize_df(pd.concat([df, loaded], ignore_index=True))
         if is_guest:
-            loaded["Profile"] = GUEST_PROFILE
-            merged_guest = _normalize_df(pd.concat([df, loaded[EXPECTED_COLS]], ignore_index=True), GUEST_PROFILE)
-            st.session_state["guest_df"] = merged_guest
-            st.sidebar.success("Imported into Guest session!")
+            st.session_state["guest_df"] = merged
+            st.sidebar.success("Imported into Guest session.")
         else:
-            loaded["Profile"] = loaded["Profile"].fillna(selected_profile).astype(str).str.strip()
-            merged_all = _normalize_df(pd.concat([all_df, loaded[EXPECTED_COLS]], ignore_index=True))
-            ok, msg = persist_log(merged_all, note=f"Import CSV for {selected_profile}")
-            st.session_state["macro_df"] = merged_all
-            st.session_state["gh_status"] = msg
-            if ok:
-                st.sidebar.success(msg)
-            else:
-                st.sidebar.warning(msg)
+            ok, msg = save_profile_df(selected_profile, merged, note=f"Import CSV for {selected_profile}")
+            st.session_state["profile_dfs"][selected_profile] = merged
+            st.session_state["profile_status"][selected_profile] = msg
+            st.sidebar.success(msg) if ok else st.sidebar.warning(msg)
         st.rerun()
 
-# Clear Logs for Selected Day
 st.sidebar.divider()
 if st.sidebar.button(f"Clear {selected_profile}'s Logs ({selected_date.strftime('%Y-%m-%d')})", use_container_width=True):
+    filtered = _normalize_df(df[df["Date"] != selected_date])
     if is_guest:
-        st.session_state["guest_df"] = _normalize_df(df[df["Date"] != selected_date], GUEST_PROFILE)
-        st.sidebar.success(f"Cleared Guest logs for {selected_date.strftime('%Y-%m-%d')}.")
+        st.session_state["guest_df"] = filtered
     else:
-        filtered_all = _normalize_df(
-            all_df[~((all_df["Profile"] == selected_profile) & (all_df["Date"] == selected_date))]
+        ok, msg = save_profile_df(
+            selected_profile, filtered, note=f"Clear {selected_profile} logs for {selected_date.strftime('%Y-%m-%d')}"
         )
-        ok, msg = persist_log(
-            filtered_all,
-            note=f"Clear {selected_profile} logs for {selected_date.strftime('%Y-%m-%d')}",
-        )
-        st.session_state["macro_df"] = filtered_all
-        st.session_state["gh_status"] = msg
-        st.sidebar.success(f"Cleared {selected_profile}'s logs for {selected_date.strftime('%Y-%m-%d')}. {msg}")
+        st.session_state["profile_dfs"][selected_profile] = filtered
+        st.session_state["profile_status"][selected_profile] = msg
     st.rerun()
 
 
-# --- 7. Modal Dialog for "Edit Day Intake" ---
+# --- 8. Modal Dialog for "Edit Day Intake" ---
 @st.dialog(f"Edit Day Intake — {selected_profile} ({selected_date.strftime('%Y-%m-%d')})")
 def edit_day_intake_modal():
     target_date = st.date_input("Date", value=selected_date)
@@ -528,7 +606,6 @@ def edit_day_intake_modal():
         new_entry = pd.DataFrame(
             [
                 {
-                    "Profile": selected_profile,
                     "Date": target_date,
                     "Protein": round(est.protein_g, 1),
                     "Carbs": round(est.carbs_g, 1),
@@ -542,35 +619,29 @@ def edit_day_intake_modal():
             ]
         )
 
+        current_df = _normalize_df(
+            st.session_state["guest_df"] if is_guest else st.session_state["profile_dfs"][selected_profile]
+        )
+        if mode == "Replace day's total":
+            current_df = current_df[current_df["Date"] != target_date]
+
+        updated_df = _normalize_df(pd.concat([current_df, new_entry], ignore_index=True))
         if is_guest:
-            current_guest = _normalize_df(st.session_state.get("guest_df"), GUEST_PROFILE)
-            if mode == "Replace day's total":
-                current_guest = current_guest[current_guest["Date"] != target_date]
-            st.session_state["guest_df"] = _normalize_df(
-                pd.concat([current_guest, new_entry], ignore_index=True), GUEST_PROFILE
-            )
+            st.session_state["guest_df"] = updated_df
             st.success(f"Saved for Guest session! ({est.calories} kcal)")
         else:
-            current_all = _normalize_df(st.session_state.get("macro_df", load_log_local()))
-            if mode == "Replace day's total":
-                current_all = current_all[
-                    ~((current_all["Profile"] == selected_profile) & (current_all["Date"] == target_date))
-                ]
-            updated_all = _normalize_df(pd.concat([current_all, new_entry], ignore_index=True))
-            ok, msg = persist_log(
-                updated_all,
+            ok, msg = save_profile_df(
+                selected_profile,
+                updated_df,
                 note=f"Log intake for {selected_profile} ({target_date.strftime('%Y-%m-%d')})",
             )
-            st.session_state["macro_df"] = updated_all
-            st.session_state["gh_status"] = msg
-            if ok:
-                st.success(f"Saved for {selected_profile}! ({est.calories} kcal) — {msg}")
-            else:
-                st.warning(f"Saved locally, but {msg}")
+            st.session_state["profile_dfs"][selected_profile] = updated_df
+            st.session_state["profile_status"][selected_profile] = msg
+            st.success(f"Saved! ({est.calories} kcal) — {msg}") if ok else st.warning(msg)
         st.rerun()
 
 
-# --- 8. Header & Button ---
+# --- 9. Header & Button ---
 head_col, btn_col = st.columns([3, 1.2])
 with head_col:
     st.title(f"Daily Macro Dashboard — {selected_profile}")
@@ -579,7 +650,7 @@ with btn_col:
     if st.button(f"Edit Day Intake ({selected_date.strftime('%b %d')})", type="primary", use_container_width=True):
         edit_day_intake_modal()
 
-# --- 9. Prepare Daily & Rolling Averages ---
+# --- 10. Prepare Daily & Rolling Averages ---
 if not df.empty:
     daily_df = df.groupby("Date", as_index=False).agg(
         {
@@ -620,7 +691,7 @@ def get_avg_dict(days: int) -> tuple[dict, int]:
 week_avg, week_days = get_avg_dict(7)
 month_avg, month_days = get_avg_dict(30)
 
-# --- 10. TOP ROW: Daily Tiles (Left) | Food Intake List (Right) ---
+# --- 11. TOP ROW: Daily Tiles (Left) | Food Intake List (Right) ---
 top_left, top_right = st.columns(2, gap="large")
 
 with top_left:
@@ -661,30 +732,29 @@ with top_right:
             st.download_button(
                 label=f"Download {selected_profile} Log (CSV)",
                 data=df.to_csv(index=False).encode("utf-8"),
-                file_name=f"macro_log_{selected_profile.lower().replace(' ', '_')}.csv",
+                file_name=f"macro_log_{slugify_profile(selected_profile)}.csv",
                 mime="text/csv",
                 use_container_width=True,
             )
     with btn_c2:
         if not today_entries.empty:
             if st.button("Clear This Day", use_container_width=True):
+                filtered = _normalize_df(df[df["Date"] != selected_date])
                 if is_guest:
-                    st.session_state["guest_df"] = _normalize_df(df[df["Date"] != selected_date], GUEST_PROFILE)
+                    st.session_state["guest_df"] = filtered
                 else:
-                    filtered_all = _normalize_df(
-                        all_df[~((all_df["Profile"] == selected_profile) & (all_df["Date"] == selected_date))]
-                    )
-                    ok, msg = persist_log(
-                        filtered_all,
+                    ok, msg = save_profile_df(
+                        selected_profile,
+                        filtered,
                         note=f"Clear {selected_profile} logs for {selected_date.strftime('%Y-%m-%d')}",
                     )
-                    st.session_state["macro_df"] = filtered_all
-                    st.session_state["gh_status"] = msg
+                    st.session_state["profile_dfs"][selected_profile] = filtered
+                    st.session_state["profile_status"][selected_profile] = msg
                 st.rerun()
 
 st.divider()
 
-# --- 11. BOTTOM ROW: Weekly Avg Tiles (Left) | Monthly Avg Tiles (Right) ---
+# --- 12. BOTTOM ROW: Weekly Avg Tiles (Left) | Monthly Avg Tiles (Right) ---
 bot_left, bot_right = st.columns(2, gap="large")
 
 with bot_left:
