@@ -70,15 +70,15 @@ def save_log(df: pd.DataFrame):
     out["FoodInput"] = out["FoodInput"].astype(str)
     out[EXPECTED_COLS].to_parquet(PARQUET_FILE, index=False)
 
-# --- 2. Color Palette for Tiles (Matched to #B9BBB6 Rhino BG) ---
+# --- 2. Color Palette for Tiles (Matched to Reference Card Palette) ---
 TILE_COLORS = {
-    "Date":    {"bg": "#808588", "border": "#5D6265", "accent": "#F3F4F6", "text": "#FFFFFF", "sub": "#E5E7EB"},  # Lava
-    "Calorie": {"bg": "#A59C94", "border": "#7A7068", "accent": "#FDF8F5", "text": "#FFFFFF", "sub": "#F3ECE6"},  # Iron
-    "Protein": {"bg": "#9897A9", "border": "#6F6E82", "accent": "#F5F5FA", "text": "#FFFFFF", "sub": "#E8E8F0"},  # Coin
-    "Carbs":   {"bg": "#808588", "border": "#5D6265", "accent": "#F3F4F6", "text": "#FFFFFF", "sub": "#E5E7EB"},  # Lava
-    "Fat":     {"bg": "#979788", "border": "#6F6F60", "accent": "#F7F7F0", "text": "#FFFFFF", "sub": "#EAEAE0"},  # Trout
-    "Fibre":   {"bg": "#898D86", "border": "#636760", "accent": "#F3F5F2", "text": "#FFFFFF", "sub": "#E4E8E2"},  # Echo
-    "Water":   {"bg": "#818380", "border": "#5B5D5A", "accent": "#F2F4F2", "text": "#FFFFFF", "sub": "#E3E6E3"},  # Seal
+    "Date":    {"bg": "#6B7280", "border": "#4B5563", "accent": "#F9FAFB", "text": "#FFFFFF", "sub": "#F3F4F6"},  # Slate neutral
+    "Calorie": {"bg": "#FFB300", "border": "#E09B00", "accent": "#FFFBEB", "text": "#FFFFFF", "sub": "#FEF3C7"},  # Amber gold
+    "Protein": {"bg": "#7C3AED", "border": "#6D28D9", "accent": "#F5F3FF", "text": "#FFFFFF", "sub": "#EDE9FE"},  # Vibrant violet
+    "Carbs":   {"bg": "#00BFA5", "border": "#009E88", "accent": "#E6FFFA", "text": "#FFFFFF", "sub": "#CCFBF1"},  # Teal cyan
+    "Fat":     {"bg": "#FF7A00", "border": "#E06600", "accent": "#FFF7ED", "text": "#FFFFFF", "sub": "#FFEDD5"},  # Bright orange
+    "Fibre":   {"bg": "#10D97A", "border": "#05B865", "accent": "#ECFDF5", "text": "#FFFFFF", "sub": "#D1FAE5"},  # Emerald green
+    "Water":   {"bg": "#00A8FF", "border": "#0088D6", "accent": "#F0F9FF", "text": "#FFFFFF", "sub": "#E0F2FE"},  # Sky blue
 }
 
 def render_tile(label: str, value: str, subtext: str = ""):
@@ -89,11 +89,12 @@ def render_tile(label: str, value: str, subtext: str = ""):
         <div style="
             background-color:{c['bg']};
             border:1.5px solid {c['border']};
-            border-radius:10px;
+            border-radius:12px;
             padding:14px 16px;
             margin-bottom:10px;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
         ">
-            <div style="font-size:0.82rem; font-weight:600; color:{c['accent']}; text-transform:uppercase; letter-spacing:0.04em;">
+            <div style="font-size:0.82rem; font-weight:600; color:{c['accent']}; letter-spacing:0.02em;">
                 {label}
             </div>
             <div style="font-size:1.55rem; font-weight:700; color:{c['text']}; margin-top:4px;">
