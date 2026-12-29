@@ -8,6 +8,28 @@ from pydantic import BaseModel
 
 st.set_page_config(page_title="Macro Tracker Dashboard", layout="wide")
 
+# --- Grey Background Styling ---
+st.markdown(
+    """
+    <style>
+        /* Main app background */
+        .stApp {
+            background-color: #2E2E2E;
+            color: #F9FAFB;
+        }
+        /* Sidebar background */
+        [data-testid="stSidebar"] {
+            background-color: #242424;
+        }
+        /* Top header bar background */
+        header[data-testid="stHeader"] {
+            background-color: #2E2E2E;
+        }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 PARQUET_FILE = "macro_log.parquet"
 EXPECTED_COLS = ["Date", "Protein", "Carbs", "Fat", "Fibre", "Water", "Calories", "Notes", "FoodInput"]
 
