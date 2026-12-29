@@ -8,22 +8,31 @@ from pydantic import BaseModel
 
 st.set_page_config(page_title="Macro Tracker Dashboard", layout="wide")
 
-# --- Grey Background Styling ---
+# --- Background Styling (#B9BBB6 / rgb(185, 187, 182)) ---
 st.markdown(
     """
     <style>
         /* Main app background */
         .stApp {
-            background-color: #2E2E2E;
-            color: #F9FAFB;
+            background-color: #B9BBB6;
+            color: #111827;
         }
-        /* Sidebar background */
+        /* Sidebar background (slightly darker for subtle contrast) */
         [data-testid="stSidebar"] {
-            background-color: #242424;
+            background-color: #A6A9A3;
+            color: #111827;
         }
         /* Top header bar background */
         header[data-testid="stHeader"] {
-            background-color: #2E2E2E;
+            background-color: #B9BBB6;
+        }
+        /* Keep headings, labels, and markdown readable on light grey */
+        .stApp h1, .stApp h2, .stApp h3, .stApp p, .stApp label, .stApp span {
+            color: #111827;
+        }
+        /* Bordered container background */
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            background-color: #C7C9C4;
         }
     </style>
     """,
@@ -334,7 +343,7 @@ with top_right:
                 item_text = str(row["FoodInput"]).strip() or str(row["Notes"]).strip() or "Logged entry"
                 st.markdown(
                     f"**{idx}.** {item_text}  \n"
-                    f"<span style='color:#9CA3AF; font-size:0.85rem;'>"
+                    f"<span style='color:#374151; font-size:0.85rem;'>"
                     f"{int(row['Calories'])} kcal &nbsp;|&nbsp; P: {row['Protein']:.1f}g &nbsp;|&nbsp; "
                     f"C: {row['Carbs']:.1f}g &nbsp;|&nbsp; F: {row['Fat']:.1f}g &nbsp;|&nbsp; "
                     f"Fib: {row['Fibre']:.1f}g &nbsp;|&nbsp; W: {row['Water']:.2f}L"
