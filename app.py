@@ -218,25 +218,43 @@ def load_profiles_index() -> tuple[list[str], str | None]:
     raw, sha = gh_get_file(profiles_index_github_path())
     if raw is not None:
         data = json.loads(raw.decode("utf-8"))
-        names = [str(n).strip() for n in data.get("profiles", []) if str(n).strip() and str(n).strip() != GUEST_PROFILE]
+        names = [
+            str(n).strip()
+            for n in data.get("profiles", [])
+            if str(n).strip()
+            and str(n).strip() != GUEST_PROFILE
+            and str(n).strip().lower() != "default"
+        ]
         return sorted(set(names)), sha
 
     local_idx = "profiles.json"
     if os.path.exists(local_idx):
         with open(local_idx, "r", encoding="utf-8") as f:
             data = json.load(f)
-        names = [str(n).strip() for n in data.get("profiles", []) if str(n).strip() and str(n).strip() != GUEST_PROFILE]
+        names = [
+            str(n).strip()
+            for n in data.get("profiles", [])
+            if str(n).strip()
+            and str(n).strip() != GUEST_PROFILE
+            and str(n).strip().lower() != "default"
+        ]
         return sorted(set(names)), None
     return [], None
 
 
 def save_profiles_index(profiles: list[str]) -> str:
-    clean = sorted({p.strip() for p in profiles if p.strip() and p.strip() != GUEST_PROFILE})
+    clean = sorted(
+        {
+            p.strip()
+            for p in profiles
+            if p.strip() and p.strip() != GUEST_PROFILE and p.strip().lower() != "default"
+        }
+    )
     payload = json.dumps({"profiles": clean}, indent=2).encode("utf-8")
     with open("profiles.json", "wb") as f:
         f.write(payload)
     sha = st.session_state.get("profiles_sha")
-    ok, new_sha, msg = gh_put_file(profiles_index_github_path(), payload, sha, "Update profiles index")
+    _, new_sha, msg = gh_put_file(profiles_index_github_path(), payload, sha, "Update profiles index")
     st.session_state["profiles_sha"] = new_sha
     return msg
 
@@ -451,7 +469,7 @@ def analyze_food(food_text: str, key: str) -> MacroEstimate:
 init_state()
 
 st.sidebar.header("Profile")
-profile_options = st.session_state["profiles"] + [GUEST_PROFILE]
+profile_options = [p for p in st.session_state["profiles"] if p.lower() != "default"] + [GUEST_PROFILE]
 if st.session_state["active_profile"] not in profile_options:
     st.session_state["active_profile"] = profile_options[0]
 
@@ -481,8 +499,10 @@ with st.sidebar.expander("Create Profile ID"):
             st.warning("Enter a name.")
         elif clean_name.lower() == GUEST_PROFILE.lower():
             st.warning("Guest is already in the list.")
+        elif clean_name.lower() == "default":
+            st.warning("Default is not supported.")
         else:
-            profiles = list(st.session_state["profiles"])
+            profiles = [p for p in st.session_state["profiles"] if p.lower() != "default"]
             if clean_name not in profiles:
                 profiles.append(clean_name)
                 profiles = sorted(profiles)
