@@ -70,15 +70,15 @@ def save_log(df: pd.DataFrame):
     out["FoodInput"] = out["FoodInput"].astype(str)
     out[EXPECTED_COLS].to_parquet(PARQUET_FILE, index=False)
 
-# --- 2. Color Palette for Tiles (Matched to Reference Card Palette) ---
+# --- 2. Color Palette for Tiles (Toned-Down / Muted Version) ---
 TILE_COLORS = {
-    "Date":    {"bg": "#6B7280", "border": "#4B5563", "accent": "#F9FAFB", "text": "#FFFFFF", "sub": "#F3F4F6"},  # Slate neutral
-    "Calorie": {"bg": "#FFB300", "border": "#E09B00", "accent": "#FFFBEB", "text": "#FFFFFF", "sub": "#FEF3C7"},  # Amber gold
-    "Protein": {"bg": "#7C3AED", "border": "#6D28D9", "accent": "#F5F3FF", "text": "#FFFFFF", "sub": "#EDE9FE"},  # Vibrant violet
-    "Carbs":   {"bg": "#00BFA5", "border": "#009E88", "accent": "#E6FFFA", "text": "#FFFFFF", "sub": "#CCFBF1"},  # Teal cyan
-    "Fat":     {"bg": "#FF7A00", "border": "#E06600", "accent": "#FFF7ED", "text": "#FFFFFF", "sub": "#FFEDD5"},  # Bright orange
-    "Fibre":   {"bg": "#10D97A", "border": "#05B865", "accent": "#ECFDF5", "text": "#FFFFFF", "sub": "#D1FAE5"},  # Emerald green
-    "Water":   {"bg": "#00A8FF", "border": "#0088D6", "accent": "#F0F9FF", "text": "#FFFFFF", "sub": "#E0F2FE"},  # Sky blue
+    "Date":    {"bg": "#5A6068", "border": "#43484E", "accent": "#E5E7EB", "text": "#FFFFFF", "sub": "#D1D5DB"},  # Muted slate
+    "Calorie": {"bg": "#C28E2C", "border": "#9E7221", "accent": "#FEF3C7", "text": "#FFFFFF", "sub": "#FDE68A"},  # Muted amber
+    "Protein": {"bg": "#634B9E", "border": "#4E3A7E", "accent": "#EDE9FE", "text": "#FFFFFF", "sub": "#DDD6FE"},  # Muted violet
+    "Carbs":   {"bg": "#2B8A7E", "border": "#206B62", "accent": "#CCFBF1", "text": "#FFFFFF", "sub": "#99F6E4"},  # Muted teal
+    "Fat":     {"bg": "#C46D2E", "border": "#9E5522", "accent": "#FFEDD5", "text": "#FFFFFF", "sub": "#FED7AA"},  # Muted orange
+    "Fibre":   {"bg": "#2F8F5B", "border": "#236F46", "accent": "#D1FAE5", "text": "#FFFFFF", "sub": "#A7F3D0"},  # Muted emerald
+    "Water":   {"bg": "#2E7FA8", "border": "#226384", "accent": "#E0F2FE", "text": "#FFFFFF", "sub": "#BAE6FD"},  # Muted sky blue
 }
 
 def render_tile(label: str, value: str, subtext: str = ""):
