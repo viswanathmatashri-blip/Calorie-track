@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 st.set_page_config(page_title="Macro Tracker Dashboard", layout="wide")
 
-# --- Background Styling (#B9BBB6 / Rhino) ---
+# --- Background & Widget Styling (#B9BBB6 / Date Tile #5A6068) ---
 st.markdown(
     """
     <style>
@@ -33,6 +33,31 @@ st.markdown(
         /* Bordered container background */
         [data-testid="stVerticalBlockBorderWrapper"] {
             background-color: #D7D2CB;
+        }
+        /* Match black inputs, file uploader, and buttons to Date tile grey (#5A6068) */
+        [data-testid="stDateInput"] input,
+        [data-testid="stDateInput"] > div > div,
+        [data-testid="stFileUploaderDropzone"],
+        .stButton > button,
+        .stDownloadButton > button {
+            background-color: #5A6068 !important;
+            border: 1px solid #43484E !important;
+            color: #FFFFFF !important;
+        }
+        [data-testid="stDateInput"] input,
+        [data-testid="stFileUploaderDropzone"] *,
+        .stButton > button *,
+        .stDownloadButton > button * {
+            color: #FFFFFF !important;
+        }
+        [data-testid="stFileUploaderDropzone"] button {
+            background-color: #43484E !important;
+            border-color: #374151 !important;
+        }
+        .stButton > button:hover,
+        .stDownloadButton > button:hover,
+        [data-testid="stFileUploaderDropzone"]:hover {
+            background-color: #4B5158 !important;
         }
     </style>
     """,
