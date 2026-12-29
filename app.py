@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 st.set_page_config(page_title="Macro Tracker Dashboard", layout="wide")
 
-# --- Background Styling (#B9BBB6 / rgb(185, 187, 182)) ---
+# --- Background Styling (#B9BBB6 / Rhino) ---
 st.markdown(
     """
     <style>
@@ -32,7 +32,7 @@ st.markdown(
         }
         /* Bordered container background */
         [data-testid="stVerticalBlockBorderWrapper"] {
-            background-color: #C7C9C4;
+            background-color: #D7D2CB;
         }
     </style>
     """,
@@ -70,20 +70,20 @@ def save_log(df: pd.DataFrame):
     out["FoodInput"] = out["FoodInput"].astype(str)
     out[EXPECTED_COLS].to_parquet(PARQUET_FILE, index=False)
 
-# --- 2. Color Palette for Tiles ---
+# --- 2. Color Palette for Tiles (Matched to #B9BBB6 Rhino BG) ---
 TILE_COLORS = {
-    "Date":    {"bg": "#1F2937", "border": "#4B5563", "accent": "#E5E7EB"},
-    "Calorie": {"bg": "#3B1D1D", "border": "#EF4444", "accent": "#FCA5A5"},
-    "Protein": {"bg": "#162A3A", "border": "#3B82F6", "accent": "#93C5FD"},
-    "Carbs":   {"bg": "#3A2E14", "border": "#F59E0B", "accent": "#FCD34D"},
-    "Fat":     {"bg": "#3A2014", "border": "#F97316", "accent": "#FDBA74"},
-    "Fibre":   {"bg": "#163024", "border": "#10B981", "accent": "#6EE7B7"},
-    "Water":   {"bg": "#122C34", "border": "#06B6D4", "accent": "#67E8F9"},
+    "Date":    {"bg": "#808588", "border": "#5D6265", "accent": "#F3F4F6", "text": "#FFFFFF", "sub": "#E5E7EB"},  # Lava
+    "Calorie": {"bg": "#A59C94", "border": "#7A7068", "accent": "#FDF8F5", "text": "#FFFFFF", "sub": "#F3ECE6"},  # Iron (warm)
+    "Protein": {"bg": "#9897A9", "border": "#6F6E82", "accent": "#F5F5FA", "text": "#FFFFFF", "sub": "#E8E8F0"},  # Coin (cool slate-violet)
+    "Carbs":   {"bg": "#D7D2CB", "border": "#9A938A", "accent": "#3F3A34", "text": "#111827", "sub": "#374151"},  # Bone (light warm)
+    "Fat":     {"bg": "#979788", "border": "#6F6F60", "accent": "#F7F7F0", "text": "#FFFFFF", "sub": "#EAEAE0"},  # Trout (olive-grey)
+    "Fibre":   {"bg": "#898D86", "border": "#636760", "accent": "#F3F5F2", "text": "#FFFFFF", "sub": "#E4E8E2"},  # Echo (sage-grey)
+    "Water":   {"bg": "#818380", "border": "#5B5D5A", "accent": "#F2F4F2", "text": "#FFFFFF", "sub": "#E3E6E3"},  # Seal (charcoal-grey)
 }
 
 def render_tile(label: str, value: str, subtext: str = ""):
     c = TILE_COLORS[label]
-    sub_html = f"<div style='font-size:0.78rem; color:#D1D5DB; margin-top:4px;'>{subtext}</div>" if subtext else ""
+    sub_html = f"<div style='font-size:0.78rem; color:{c['sub']}; margin-top:4px;'>{subtext}</div>" if subtext else ""
     st.markdown(
         f"""
         <div style="
@@ -96,7 +96,7 @@ def render_tile(label: str, value: str, subtext: str = ""):
             <div style="font-size:0.82rem; font-weight:600; color:{c['accent']}; text-transform:uppercase; letter-spacing:0.04em;">
                 {label}
             </div>
-            <div style="font-size:1.55rem; font-weight:700; color:#F9FAFB; margin-top:4px;">
+            <div style="font-size:1.55rem; font-weight:700; color:{c['text']}; margin-top:4px;">
                 {value}
             </div>
             {sub_html}
