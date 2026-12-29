@@ -1,7 +1,11 @@
+import base64
+import io
 import os
-import streamlit as st
-import pandas as pd
 from datetime import date, timedelta
+
+import pandas as pd
+import requests
+import streamlit as st
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
@@ -67,44 +71,151 @@ st.markdown(
 PARQUET_FILE = "macro_log.parquet"
 EXPECTED_COLS = ["Date", "Protein", "Carbs", "Fat", "Fibre", "Water", "Calories", "Notes", "FoodInput"]
 
-# --- 1. Parquet Load & Save Helpers ---
-def load_log() -> pd.DataFrame:
-    if os.path.exists(PARQUET_FILE):
-        df = pd.read_parquet(PARQUET_FILE)
-        df["Date"] = pd.to_datetime(df["Date"]).dt.date
-        for col, default in [
-            ("Protein", 0.0), ("Carbs", 0.0), ("Fat", 0.0),
-            ("Fibre", 0.0), ("Water", 0.0), ("Calories", 0),
-            ("Notes", ""), ("FoodInput", "")
-        ]:
-            if col not in df.columns:
-                df[col] = default
-        return df[EXPECTED_COLS]
-    return pd.DataFrame(columns=EXPECTED_COLS)
 
-def save_log(df: pd.DataFrame):
+def _normalize_df(df: pd.DataFrame) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame(columns=EXPECTED_COLS)
     out = df.copy()
-    out["Date"] = pd.to_datetime(out["Date"]).dt.strftime("%Y-%m-%d")
+    out["Date"] = pd.to_datetime(out["Date"], errors="coerce").dt.date
+    for col, default in [
+        ("Protein", 0.0),
+        ("Carbs", 0.0),
+        ("Fat", 0.0),
+        ("Fibre", 0.0),
+        ("Water", 0.0),
+        ("Calories", 0),
+        ("Notes", ""),
+        ("FoodInput", ""),
+    ]:
+        if col not in out.columns:
+            out[col] = default
     out["Protein"] = pd.to_numeric(out["Protein"], errors="coerce").fillna(0.0).astype(float)
     out["Carbs"] = pd.to_numeric(out["Carbs"], errors="coerce").fillna(0.0).astype(float)
     out["Fat"] = pd.to_numeric(out["Fat"], errors="coerce").fillna(0.0).astype(float)
     out["Fibre"] = pd.to_numeric(out["Fibre"], errors="coerce").fillna(0.0).astype(float)
     out["Water"] = pd.to_numeric(out["Water"], errors="coerce").fillna(0.0).astype(float)
     out["Calories"] = pd.to_numeric(out["Calories"], errors="coerce").fillna(0).astype(int)
-    out["Notes"] = out["Notes"].astype(str)
-    out["FoodInput"] = out["FoodInput"].astype(str)
-    out[EXPECTED_COLS].to_parquet(PARQUET_FILE, index=False)
+    out["Notes"] = out["Notes"].fillna("").astype(str)
+    out["FoodInput"] = out["FoodInput"].fillna("").astype(str)
+    return out[EXPECTED_COLS]
+
+
+def _df_to_parquet_bytes(df: pd.DataFrame) -> bytes:
+    out = _normalize_df(df)
+    out["Date"] = pd.to_datetime(out["Date"]).dt.strftime("%Y-%m-%d")
+    buf = io.BytesIO()
+    out.to_parquet(buf, index=False)
+    return buf.getvalue()
+
+
+# --- 1. Local Parquet Load & Save Helpers ---
+def load_log_local() -> pd.DataFrame:
+    if os.path.exists(PARQUET_FILE):
+        return _normalize_df(pd.read_parquet(PARQUET_FILE))
+    return pd.DataFrame(columns=EXPECTED_COLS)
+
+
+def save_log_local(df: pd.DataFrame) -> None:
+    parent = os.path.dirname(PARQUET_FILE)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(PARQUET_FILE, "wb") as f:
+        f.write(_df_to_parquet_bytes(df))
+
+
+# --- 1b. GitHub Contents API Persistence ---
+def _github_cfg():
+    token = st.secrets.get("GITHUB_TOKEN") or os.getenv("GITHUB_TOKEN")
+    repo = st.secrets.get("GITHUB_REPO") or os.getenv("GITHUB_REPO", "viswanathmatashri-blip/Calorie-track")
+    branch = st.secrets.get("GITHUB_BRANCH") or os.getenv("GITHUB_BRANCH", "main")
+    path = st.secrets.get("GITHUB_DATA_PATH") or os.getenv("GITHUB_DATA_PATH", "data/macro_log.parquet")
+    return token, repo, branch, path
+
+
+def _gh_headers(token: str) -> dict:
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+
+def fetch_github_log() -> tuple[pd.DataFrame, str | None, bool]:
+    """Returns (df, sha, synced_from_github)."""
+    token, repo, branch, path = _github_cfg()
+    if not token:
+        return load_log_local(), None, False
+
+    url = f"https://api.github.com/repos/{repo}/contents/{path}"
+    r = requests.get(url, headers=_gh_headers(token), params={"ref": branch}, timeout=15)
+    if r.status_code == 404:
+        return pd.DataFrame(columns=EXPECTED_COLS), None, True
+    r.raise_for_status()
+
+    payload = r.json()
+    raw = base64.b64decode(payload["content"])
+    df = _normalize_df(pd.read_parquet(io.BytesIO(raw)))
+    return df, payload.get("sha"), True
+
+
+def persist_log(df: pd.DataFrame, note: str = "Update macro log") -> tuple[bool, str]:
+    """Saves locally and commits to GitHub when GITHUB_TOKEN is configured."""
+    normalized = _normalize_df(df)
+    save_log_local(normalized)
+
+    token, repo, branch, path = _github_cfg()
+    if not token:
+        return True, "Saved locally (GITHUB_TOKEN not set)."
+
+    encoded = base64.b64encode(_df_to_parquet_bytes(normalized)).decode("ascii")
+    url = f"https://api.github.com/repos/{repo}/contents/{path}"
+    headers = _gh_headers(token)
+    sha = st.session_state.get("parquet_sha")
+
+    for _ in range(3):
+        body = {"message": note, "content": encoded, "branch": branch}
+        if sha:
+            body["sha"] = sha
+        r = requests.put(url, headers=headers, json=body, timeout=20)
+        if r.status_code == 409:
+            _, latest_sha, _ = fetch_github_log()
+            sha = latest_sha
+            continue
+        if r.status_code in (200, 201):
+            new_sha = r.json().get("content", {}).get("sha")
+            st.session_state["parquet_sha"] = new_sha
+            return True, f"Synced to GitHub ({path})."
+        return False, f"GitHub sync failed ({r.status_code}): {r.text[:200]}"
+
+    return False, "GitHub sync conflicted after retries."
+
+
+def init_log_state() -> pd.DataFrame:
+    if "macro_df" not in st.session_state or "parquet_sha" not in st.session_state:
+        try:
+            df_init, sha_init, synced = fetch_github_log()
+            save_log_local(df_init)
+            st.session_state["macro_df"] = df_init
+            st.session_state["parquet_sha"] = sha_init
+            st.session_state["gh_status"] = "Synced with GitHub." if synced else "Local only (no token)."
+        except Exception as e:
+            st.session_state["macro_df"] = load_log_local()
+            st.session_state["parquet_sha"] = None
+            st.session_state["gh_status"] = f"GitHub load error: {e}"
+    return st.session_state["macro_df"]
+
 
 # --- 2. Color Palette for Tiles (Toned-Down / Muted Version) ---
 TILE_COLORS = {
-    "Date":    {"bg": "#5A6068", "border": "#43484E", "accent": "#E5E7EB", "text": "#FFFFFF", "sub": "#D1D5DB"},  # Muted slate
-    "Calorie": {"bg": "#C28E2C", "border": "#9E7221", "accent": "#FEF3C7", "text": "#FFFFFF", "sub": "#FDE68A"},  # Muted amber
-    "Protein": {"bg": "#634B9E", "border": "#4E3A7E", "accent": "#EDE9FE", "text": "#FFFFFF", "sub": "#DDD6FE"},  # Muted violet
-    "Carbs":   {"bg": "#2B8A7E", "border": "#206B62", "accent": "#CCFBF1", "text": "#FFFFFF", "sub": "#99F6E4"},  # Muted teal
-    "Fat":     {"bg": "#C46D2E", "border": "#9E5522", "accent": "#FFEDD5", "text": "#FFFFFF", "sub": "#FED7AA"},  # Muted orange
-    "Fibre":   {"bg": "#2F8F5B", "border": "#236F46", "accent": "#D1FAE5", "text": "#FFFFFF", "sub": "#A7F3D0"},  # Muted emerald
-    "Water":   {"bg": "#2E7FA8", "border": "#226384", "accent": "#E0F2FE", "text": "#FFFFFF", "sub": "#BAE6FD"},  # Muted sky blue
+    "Date": {"bg": "#5A6068", "border": "#43484E", "accent": "#E5E7EB", "text": "#FFFFFF", "sub": "#D1D5DB"},
+    "Calorie": {"bg": "#C28E2C", "border": "#9E7221", "accent": "#FEF3C7", "text": "#FFFFFF", "sub": "#FDE68A"},
+    "Protein": {"bg": "#634B9E", "border": "#4E3A7E", "accent": "#EDE9FE", "text": "#FFFFFF", "sub": "#DDD6FE"},
+    "Carbs": {"bg": "#2B8A7E", "border": "#206B62", "accent": "#CCFBF1", "text": "#FFFFFF", "sub": "#99F6E4"},
+    "Fat": {"bg": "#C46D2E", "border": "#9E5522", "accent": "#FFEDD5", "text": "#FFFFFF", "sub": "#FED7AA"},
+    "Fibre": {"bg": "#2F8F5B", "border": "#236F46", "accent": "#D1FAE5", "text": "#FFFFFF", "sub": "#A7F3D0"},
+    "Water": {"bg": "#2E7FA8", "border": "#226384", "accent": "#E0F2FE", "text": "#FFFFFF", "sub": "#BAE6FD"},
 }
+
 
 def render_tile(label: str, value: str, subtext: str = ""):
     c = TILE_COLORS[label]
@@ -131,7 +242,15 @@ def render_tile(label: str, value: str, subtext: str = ""):
         unsafe_allow_html=True,
     )
 
-def render_macro_dashboard(title: str, date_label: str, date_val: str, stats: dict, show_deltas: bool = False, ref_stats: dict = None):
+
+def render_macro_dashboard(
+    title: str,
+    date_label: str,
+    date_val: str,
+    stats: dict,
+    show_deltas: bool = False,
+    ref_stats: dict = None,
+):
     st.subheader(title)
     render_tile("Date", date_val, date_label)
 
@@ -159,6 +278,7 @@ def render_macro_dashboard(title: str, date_label: str, date_val: str, stats: di
         delta = f"{stats['Water'] - ref_stats['Water']:+.2f} L vs 30d" if show_deltas and ref_stats else ""
         render_tile("Water", f"{stats['Water']:.2f} L", delta)
 
+
 # --- 3. Fallback Model List ---
 FALLBACK_MODELS = [
     "gemini-3.5-flash-lite",
@@ -166,6 +286,7 @@ FALLBACK_MODELS = [
     "gemini-4-hydrogen",
     "gemini-3.1-flash-lite",
 ]
+
 
 # --- 4. Pydantic Schema ---
 class MacroEstimate(BaseModel):
@@ -177,11 +298,13 @@ class MacroEstimate(BaseModel):
     calories: int
     summary: str
 
+
 # --- 5. Initialize API Key ---
 api_key = st.secrets.get("GEMINI_API_KEY")
 if not api_key:
     st.warning("Add your API key in Streamlit Secrets (or sidebar) to enable food parsing.")
     api_key = st.sidebar.text_input("Or paste API Key", type="password")
+
 
 def analyze_food(food_text: str, key: str) -> MacroEstimate:
     client = genai.Client(api_key=key)
@@ -212,12 +335,26 @@ def analyze_food(food_text: str, key: str) -> MacroEstimate:
 
     raise RuntimeError(f"Could not analyze intake right now. Please try again. ({last_error})")
 
-# --- 6. Load Data from Parquet ---
-df = load_log()
+
+# --- 6. Load Data (GitHub-backed with local fallback) ---
+df = init_log_state()
 
 # Sidebar Controls
 st.sidebar.header("Date & Data")
 selected_date = st.sidebar.date_input("Selected Day", value=date.today())
+st.sidebar.caption(f"Storage: {st.session_state.get('gh_status', 'Ready')} ({len(df)} rows)")
+
+if st.sidebar.button("Reload from GitHub", use_container_width=True):
+    try:
+        df_gh, sha_gh, _ = fetch_github_log()
+        save_log_local(df_gh)
+        st.session_state["macro_df"] = df_gh
+        st.session_state["parquet_sha"] = sha_gh
+        st.session_state["gh_status"] = "Synced with GitHub."
+        st.sidebar.success("Reloaded latest Parquet from GitHub.")
+        st.rerun()
+    except Exception as e:
+        st.sidebar.error(f"Reload failed: {e}")
 
 st.sidebar.divider()
 st.sidebar.subheader("Import CSV")
@@ -227,25 +364,38 @@ if uploaded_file is not None:
         loaded = pd.read_csv(uploaded_file)
         loaded["Date"] = pd.to_datetime(loaded["Date"]).dt.date
         for col, default in [
-            ("Protein", 0.0), ("Carbs", 0.0), ("Fat", 0.0),
-            ("Fibre", 0.0), ("Water", 0.0), ("Notes", ""), ("FoodInput", "")
+            ("Protein", 0.0),
+            ("Carbs", 0.0),
+            ("Fat", 0.0),
+            ("Fibre", 0.0),
+            ("Water", 0.0),
+            ("Notes", ""),
+            ("FoodInput", ""),
         ]:
             if col not in loaded.columns:
                 loaded[col] = default
         if "Calories" not in loaded.columns:
             loaded["Calories"] = (loaded["Protein"] * 4) + (loaded["Carbs"] * 4) + (loaded["Fat"] * 9)
-        df = pd.concat([df, loaded[EXPECTED_COLS]], ignore_index=True)
-        save_log(df)
-        st.sidebar.success("Imported and saved to macro_log.parquet!")
+        merged = _normalize_df(pd.concat([df, loaded[EXPECTED_COLS]], ignore_index=True))
+        ok, msg = persist_log(merged, note="Import CSV into macro_log.parquet")
+        st.session_state["macro_df"] = merged
+        st.session_state["gh_status"] = msg
+        if ok:
+            st.sidebar.success(msg)
+        else:
+            st.sidebar.warning(msg)
         st.rerun()
 
 # Clear Logs for Selected Day
 st.sidebar.divider()
 if st.sidebar.button(f"Clear Logs for {selected_date.strftime('%Y-%m-%d')}", use_container_width=True):
-    df = df[df["Date"] != selected_date]
-    save_log(df)
-    st.sidebar.success(f"Cleared all logs for {selected_date.strftime('%Y-%m-%d')}.")
+    filtered = _normalize_df(df[df["Date"] != selected_date])
+    ok, msg = persist_log(filtered, note=f"Clear logs for {selected_date.strftime('%Y-%m-%d')}")
+    st.session_state["macro_df"] = filtered
+    st.session_state["gh_status"] = msg
+    st.sidebar.success(f"Cleared all logs for {selected_date.strftime('%Y-%m-%d')}. {msg}")
     st.rerun()
+
 
 # --- 7. Modal Dialog for "Edit Day Intake" ---
 @st.dialog(f"Edit Day Intake ({selected_date.strftime('%Y-%m-%d')})")
@@ -277,26 +427,36 @@ def edit_day_intake_modal():
                 st.error(f"Error: {e}")
                 return
 
-        current_df = load_log()
-        new_entry = pd.DataFrame([{
-            "Date": target_date,
-            "Protein": round(est.protein_g, 1),
-            "Carbs": round(est.carbs_g, 1),
-            "Fat": round(est.fat_g, 1),
-            "Fibre": round(est.fibre_g, 1),
-            "Water": round(est.water_l, 2),
-            "Calories": int(est.calories),
-            "Notes": est.summary,
-            "FoodInput": scribble.strip(),
-        }])
+        current_df = _normalize_df(st.session_state.get("macro_df", load_log_local()))
+        new_entry = pd.DataFrame(
+            [
+                {
+                    "Date": target_date,
+                    "Protein": round(est.protein_g, 1),
+                    "Carbs": round(est.carbs_g, 1),
+                    "Fat": round(est.fat_g, 1),
+                    "Fibre": round(est.fibre_g, 1),
+                    "Water": round(est.water_l, 2),
+                    "Calories": int(est.calories),
+                    "Notes": est.summary,
+                    "FoodInput": scribble.strip(),
+                }
+            ]
+        )
 
         if mode == "Replace day's total":
             current_df = current_df[current_df["Date"] != target_date]
 
-        updated_df = pd.concat([current_df, new_entry], ignore_index=True)
-        save_log(updated_df)
-        st.success(f"Saved! ({est.calories} kcal)")
+        updated_df = _normalize_df(pd.concat([current_df, new_entry], ignore_index=True))
+        ok, msg = persist_log(updated_df, note=f"Log intake for {target_date.strftime('%Y-%m-%d')}")
+        st.session_state["macro_df"] = updated_df
+        st.session_state["gh_status"] = msg
+        if ok:
+            st.success(f"Saved! ({est.calories} kcal) — {msg}")
+        else:
+            st.warning(f"Saved locally, but {msg}")
         st.rerun()
+
 
 # --- 8. Header & Button ---
 head_col, btn_col = st.columns([3, 1.2])
@@ -309,15 +469,17 @@ with btn_col:
 
 # --- 9. Prepare Daily & Rolling Averages ---
 if not df.empty:
-    daily_df = df.groupby("Date", as_index=False).agg({
-        "Protein": "sum",
-        "Carbs": "sum",
-        "Fat": "sum",
-        "Fibre": "sum",
-        "Water": "sum",
-        "Calories": "sum",
-        "Notes": lambda x: " | ".join(filter(None, x.astype(str))),
-    })
+    daily_df = df.groupby("Date", as_index=False).agg(
+        {
+            "Protein": "sum",
+            "Carbs": "sum",
+            "Fat": "sum",
+            "Fibre": "sum",
+            "Water": "sum",
+            "Calories": "sum",
+            "Notes": lambda x: " | ".join(filter(None, x.astype(str))),
+        }
+    )
     daily_df["Date"] = pd.to_datetime(daily_df["Date"])
     daily_df = daily_df.sort_values("Date")
 else:
@@ -331,6 +493,7 @@ if not day_subset.empty:
 else:
     today_stats = {"Calories": 0, "Protein": 0.0, "Carbs": 0.0, "Fat": 0.0, "Fibre": 0.0, "Water": 0.0}
 
+
 def get_avg_dict(days: int) -> tuple[dict, int]:
     if daily_df.empty:
         return {"Calories": 0, "Protein": 0.0, "Carbs": 0.0, "Fat": 0.0, "Fibre": 0.0, "Water": 0.0}, 0
@@ -340,6 +503,7 @@ def get_avg_dict(days: int) -> tuple[dict, int]:
         return {"Calories": 0, "Protein": 0.0, "Carbs": 0.0, "Fat": 0.0, "Fibre": 0.0, "Water": 0.0}, 0
     means = subset[["Calories", "Protein", "Carbs", "Fat", "Fibre", "Water"]].mean().to_dict()
     return means, len(subset)
+
 
 week_avg, week_days = get_avg_dict(7)
 month_avg, month_days = get_avg_dict(30)
@@ -392,8 +556,10 @@ with top_right:
     with btn_c2:
         if not today_entries.empty:
             if st.button("Clear This Day", use_container_width=True):
-                df = df[df["Date"] != selected_date]
-                save_log(df)
+                filtered = _normalize_df(df[df["Date"] != selected_date])
+                ok, msg = persist_log(filtered, note=f"Clear logs for {selected_date.strftime('%Y-%m-%d')}")
+                st.session_state["macro_df"] = filtered
+                st.session_state["gh_status"] = msg
                 st.rerun()
 
 st.divider()
