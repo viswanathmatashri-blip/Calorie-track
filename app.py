@@ -939,17 +939,17 @@ with top_right:
                 st.session_state["profile_status"][selected_profile] = msg
                 st.rerun()
 
-    if int(today_stats.get("Calories", 0)) < 1200:
+    if 0 < int(today_stats.get("Calories", 0)) < 1000:
         st.markdown(
-            f"""
+            """
             <div style="
-                background-color:{THEME['container_bg']};
-                border:1.5px solid {THEME['container_border']};
-                border-left:5px solid #C28E2C;
+                background-color:#D92D20;
+                border:1.5px solid #991B1B;
+                border-left:5px solid #7F1D1D;
                 border-radius:12px;
                 padding:14px 16px;
                 margin-top:12px;
-                color:{THEME['main_text']};
+                color:#FFFFFF;
                 font-size:0.98rem;
                 font-weight:600;
                 line-height:1.45;
