@@ -307,18 +307,18 @@ def _github_cfg():
     return token, repo, branch
 
 
-def _gh_headers(token: str) -> dict:
-    return {
-        "Authorization": f"Bearer {token}",
+def _gh_headers(token: str | None) -> dict:
+    headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
 
 
 def gh_get_file(path: str) -> tuple[bytes | None, str | None]:
     token, repo, branch = _github_cfg()
-    if not token:
-        return None, None
     url = f"https://api.github.com/repos/{repo}/contents/{path}"
     r = requests.get(url, headers=_gh_headers(token), params={"ref": branch}, timeout=15)
     if r.status_code == 404:
@@ -372,6 +372,29 @@ def gh_delete_file(path: str, sha: str | None, note: str) -> tuple[bool, str]:
     if r.status_code in (200, 404):
         return True, f"Deleted {path} on GitHub."
     return False, f"Delete failed ({r.status_code}): {r.text[:200]}"
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_footer_facts_from_github(repo: str, branch: str, has_token: bool) -> list[str]:
+    fallback = [
+        "Eating dal for protein is like drinking beer for hydration",
+        "Almonds are not a protein snack. If you eat enough almonds to hit 30 g of protein, you’ll also hit your calorie limit for the week.",
+        "Calling sprouts a protein source is like calling 5000 steps strength training",
+        "Chickpeas for protein is like installing a check valve for throttling",
+    ]
+    try:
+        raw, _ = gh_get_file("facts.txt")
+        if raw is None:
+            return fallback
+        lines = [line.strip() for line in raw.decode("utf-8").splitlines() if line.strip()]
+        return lines or fallback
+    except Exception:
+        if os.path.exists("facts.txt"):
+            with open("facts.txt", "r", encoding="utf-8") as f:
+                lines = [line.strip() for line in f.read().splitlines() if line.strip()]
+            if lines:
+                return lines
+        return fallback
 
 
 # --- 2. Profile Index & Per-Profile Parquet I/O (including Guest) ---
@@ -933,13 +956,9 @@ with bot_right:
         stats=month_avg,
     )
 
-# --- 13. Rotating Footer Facts (5.5s each, italics, no heading) ---
-FOOTER_FACTS = [
-    "Eating dal for protein is like drinking beer for hydration",
-    "Almonds are not a protein snack. If you eat enough almonds to hit 30 g of protein, you’ll also hit your calorie limit for the week.",
-    "Calling sprouts a protein source is like calling 5000 steps strength training",
-    "Chickpeas for protein is like installing a check valve for throttling",
-]
+# --- 13. Rotating Footer Facts (from GitHub repo root facts.txt, same branch) ---
+gh_token, gh_repo, gh_branch = _github_cfg()
+FOOTER_FACTS = load_footer_facts_from_github(gh_repo, gh_branch, bool(gh_token))
 
 components.html(
     f"""
