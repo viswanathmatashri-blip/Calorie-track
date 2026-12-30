@@ -203,7 +203,7 @@ def apply_theme_css(t: dict):
 
 
 def render_top_right_theme_icon(current_theme: str, theme_colors: dict):
-    """Injects a small palette icon button with a theme dropdown next to Share in Streamlit's top bar."""
+    """Injects a small palette icon button with a theme dropdown just to the left of Share."""
     options_html = ""
     for name in THEMES.keys():
         active = "font-weight:700;" if name == current_theme else ""
@@ -218,26 +218,17 @@ def render_top_right_theme_icon(current_theme: str, theme_colors: dict):
         <script>
         (function() {{
             const doc = window.parent.document;
-            const toolbar = doc.querySelector('[data-testid="stToolbar"]') || doc.querySelector('header');
-            if (!toolbar) return;
 
-            let host = doc.getElementById('theme-switcher-host');
-            if (!host) {{
-                host = doc.createElement('div');
-                host.id = 'theme-switcher-host';
-                host.style.position = 'relative';
-                host.style.display = 'inline-flex';
-                host.style.alignItems = 'center';
-                host.style.marginRight = '6px';
-                host.style.zIndex = '9999';
+            const oldHost = doc.getElementById('theme-switcher-host');
+            if (oldHost) oldHost.remove();
 
-                const shareBtn = toolbar.querySelector('[data-testid="stShareButton"]') || toolbar.lastElementChild;
-                if (shareBtn && shareBtn.parentElement) {{
-                    shareBtn.parentElement.insertBefore(host, shareBtn);
-                }} else {{
-                    toolbar.appendChild(host);
-                }}
-            }}
+            const host = doc.createElement('div');
+            host.id = 'theme-switcher-host';
+            host.style.position = 'relative';
+            host.style.display = 'inline-flex';
+            host.style.alignItems = 'center';
+            host.style.marginRight = '8px';
+            host.style.zIndex = '99999';
 
             host.innerHTML = `
                 <button id="theme-icon-btn" title="Switch theme" style="
@@ -268,6 +259,22 @@ def render_top_right_theme_icon(current_theme: str, theme_colors: dict):
                     box-shadow: 0 8px 24px rgba(0,0,0,0.22);
                 ">{options_html}</div>
             `;
+
+            const toolbarActions = doc.querySelector('[data-testid="stToolbarActions"]');
+            const shareEl = Array.from(doc.querySelectorAll('header button, header a, header span'))
+                .find(el => el.textContent && el.textContent.trim() === 'Share');
+
+            if (shareEl && shareEl.parentElement) {{
+                const target = shareEl.closest('button') || shareEl;
+                target.parentElement.insertBefore(host, target);
+            }} else if (toolbarActions) {{
+                toolbarActions.insertBefore(host, toolbarActions.firstChild);
+            }} else {{
+                host.style.position = 'fixed';
+                host.style.top = '12px';
+                host.style.right = '160px';
+                doc.body.appendChild(host);
+            }}
 
             const btn = doc.getElementById('theme-icon-btn');
             const menu = doc.getElementById('theme-menu');
@@ -743,7 +750,7 @@ with st.sidebar.expander("Create Profile ID"):
             st.session_state["active_profile"] = clean_name
             st.rerun()
 
-# Load active profile DataFrame (Guest now uses its own macro_log_guest.parquet file)
+# Load active profile DataFrame (Guest uses its own macro_log_guest.parquet file)
 if selected_profile not in st.session_state["profile_dfs"]:
     loaded_df, sha_val, status_msg = load_profile_df(selected_profile)
     st.session_state["profile_dfs"][selected_profile] = loaded_df
@@ -1002,11 +1009,13 @@ components.html(
     <div id="macro-fact-ticker" style="
         text-align: center;
         font-style: italic;
+        font-weight: 500;
         font-family: 'Source Sans Pro', sans-serif;
-        font-size: 0.95rem;
-        color: {THEME['sub_text']};
-        padding: 14px 12px 6px 12px;
-        min-height: 44px;
+        font-size: 1.35rem;
+        line-height: 1.45;
+        color: {THEME['main_text']};
+        padding: 16px 18px 8px 18px;
+        min-height: 64px;
         transition: opacity 0.35s ease;
     "></div>
     <script>
@@ -1027,5 +1036,5 @@ components.html(
     }})();
     </script>
     """,
-    height=56,
+    height=92,
 )
