@@ -8,6 +8,7 @@ from datetime import date, timedelta
 import pandas as pd
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
@@ -99,7 +100,11 @@ THEMES = {
     },
 }
 
-if "theme_name" not in st.session_state or st.session_state["theme_name"] not in THEMES:
+# Sync theme via query param (so top-right icon menu can switch themes cleanly)
+qp_theme = st.query_params.get("theme")
+if qp_theme in THEMES:
+    st.session_state["theme_name"] = qp_theme
+elif "theme_name" not in st.session_state or st.session_state["theme_name"] not in THEMES:
     st.session_state["theme_name"] = "Muted Grey"
 
 THEME = THEMES[st.session_state["theme_name"]]
@@ -197,7 +202,106 @@ def apply_theme_css(t: dict):
     )
 
 
+def render_top_right_theme_icon(current_theme: str, theme_colors: dict):
+    """Injects a small palette icon button with a theme dropdown next to Share in Streamlit's top bar."""
+    options_html = ""
+    for name in THEMES.keys():
+        active = "font-weight:700;" if name == current_theme else ""
+        options_html += (
+            f'<div class="theme-opt" data-theme="{name}" '
+            f'style="padding:7px 12px;cursor:pointer;font-size:13px;border-radius:6px;{active}">'
+            f'{name}</div>'
+        )
+
+    components.html(
+        f"""
+        <script>
+        (function() {{
+            const doc = window.parent.document;
+            const toolbar = doc.querySelector('[data-testid="stToolbar"]') || doc.querySelector('header');
+            if (!toolbar) return;
+
+            let host = doc.getElementById('theme-switcher-host');
+            if (!host) {{
+                host = doc.createElement('div');
+                host.id = 'theme-switcher-host';
+                host.style.position = 'relative';
+                host.style.display = 'inline-flex';
+                host.style.alignItems = 'center';
+                host.style.marginRight = '6px';
+                host.style.zIndex = '9999';
+
+                const shareBtn = toolbar.querySelector('[data-testid="stShareButton"]') || toolbar.lastElementChild;
+                if (shareBtn && shareBtn.parentElement) {{
+                    shareBtn.parentElement.insertBefore(host, shareBtn);
+                }} else {{
+                    toolbar.appendChild(host);
+                }}
+            }}
+
+            host.innerHTML = `
+                <button id="theme-icon-btn" title="Switch theme" style="
+                    background: {theme_colors['widget_bg']};
+                    color: {theme_colors['widget_text']};
+                    border: 1px solid {theme_colors['widget_border']};
+                    border-radius: 8px;
+                    width: 32px;
+                    height: 32px;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    cursor: pointer;
+                    font-size: 15px;
+                    line-height: 1;
+                ">🎨</button>
+                <div id="theme-menu" style="
+                    display: none;
+                    position: absolute;
+                    top: 38px;
+                    right: 0;
+                    min-width: 145px;
+                    background: {theme_colors['container_bg']};
+                    color: {theme_colors['main_text']};
+                    border: 1px solid {theme_colors['container_border']};
+                    border-radius: 8px;
+                    padding: 4px;
+                    box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+                ">{options_html}</div>
+            `;
+
+            const btn = doc.getElementById('theme-icon-btn');
+            const menu = doc.getElementById('theme-menu');
+
+            btn.onclick = (e) => {{
+                e.stopPropagation();
+                menu.style.display = (menu.style.display === 'block') ? 'none' : 'block';
+            }};
+
+            doc.addEventListener('click', (e) => {{
+                if (!host.contains(e.target)) {{
+                    menu.style.display = 'none';
+                }}
+            }});
+
+            menu.querySelectorAll('.theme-opt').forEach((el) => {{
+                el.onmouseenter = () => {{ el.style.background = '{theme_colors['widget_hover']}'; el.style.color = '#FFFFFF'; }};
+                el.onmouseleave = () => {{ el.style.background = 'transparent'; el.style.color = '{theme_colors['main_text']}'; }};
+                el.onclick = () => {{
+                    const chosen = el.getAttribute('data-theme');
+                    const url = new URL(window.parent.location.href);
+                    url.searchParams.set('theme', chosen);
+                    window.parent.location.assign(url.toString());
+                }};
+            }});
+        }})();
+        </script>
+        """,
+        height=0,
+    )
+
+
 apply_theme_css(THEME)
+render_top_right_theme_icon(st.session_state["theme_name"], THEME)
 
 GUEST_PROFILE = "Guest"
 LEGACY_LOCAL_PARQUET = "macro_log.parquet"
@@ -338,7 +442,7 @@ def gh_delete_file(path: str, sha: str | None, note: str) -> tuple[bool, str]:
     return False, f"Delete failed ({r.status_code}): {r.text[:200]}"
 
 
-# --- 2. Profile Index & Per-Profile Parquet I/O ---
+# --- 2. Profile Index & Per-Profile Parquet I/O (including Guest) ---
 def load_profiles_index() -> tuple[list[str], str | None]:
     raw, sha = gh_get_file(profiles_index_github_path())
     if raw is not None:
@@ -419,7 +523,6 @@ def save_profile_df(profile: str, df: pd.DataFrame, note: str = "Update macro lo
 
 
 def get_legacy_unassigned_df() -> tuple[pd.DataFrame, str | None, str]:
-    """Loads any legacy/unassigned macro_log.parquet not yet allocated to a profile ID."""
     try:
         raw, sha = gh_get_file(legacy_github_path())
         if raw is not None:
@@ -444,9 +547,6 @@ def init_state():
             names, idx_sha = [], None
         st.session_state["profiles"] = names
         st.session_state["profiles_sha"] = idx_sha
-
-    if "guest_df" not in st.session_state:
-        st.session_state["guest_df"] = pd.DataFrame(columns=EXPECTED_COLS)
 
     st.session_state.setdefault("profile_dfs", {})
     st.session_state.setdefault("profile_shas", {})
@@ -497,7 +597,6 @@ def render_macro_dashboard(
     st.subheader(title)
     render_tile("Date", date_val, date_label)
 
-    # Row 1: Calorie, Protein, Carbs
     c1, c2, c3 = st.columns(3)
     with c1:
         delta = f"{int(stats['Calories'] - ref_stats['Calories']):+d} kcal vs 30d" if show_deltas and ref_stats else ""
@@ -509,7 +608,6 @@ def render_macro_dashboard(
         delta = f"{stats['Carbs'] - ref_stats['Carbs']:+.1f} g vs 30d" if show_deltas and ref_stats else ""
         render_tile("Carbs", f"{stats['Carbs']:.1f} g", delta)
 
-    # Row 2: Fat, Fibre, Water
     c4, c5, c6 = st.columns(3)
     with c4:
         delta = f"{stats['Fat'] - ref_stats['Fat']:+.1f} g vs 30d" if show_deltas and ref_stats else ""
@@ -645,25 +743,21 @@ with st.sidebar.expander("Create Profile ID"):
             st.session_state["active_profile"] = clean_name
             st.rerun()
 
-# Load active profile DataFrame
-if is_guest:
-    df = _normalize_df(st.session_state["guest_df"])
-    status_text = "Guest (session only)"
-else:
-    if selected_profile not in st.session_state["profile_dfs"]:
-        loaded_df, sha_val, status_msg = load_profile_df(selected_profile)
-        st.session_state["profile_dfs"][selected_profile] = loaded_df
-        st.session_state["profile_shas"][selected_profile] = sha_val
-        st.session_state["profile_status"][selected_profile] = status_msg
-    df = _normalize_df(st.session_state["profile_dfs"][selected_profile])
-    status_text = st.session_state["profile_status"].get(selected_profile, "Ready")
+# Load active profile DataFrame (Guest now uses its own macro_log_guest.parquet file)
+if selected_profile not in st.session_state["profile_dfs"]:
+    loaded_df, sha_val, status_msg = load_profile_df(selected_profile)
+    st.session_state["profile_dfs"][selected_profile] = loaded_df
+    st.session_state["profile_shas"][selected_profile] = sha_val
+    st.session_state["profile_status"][selected_profile] = status_msg
+df = _normalize_df(st.session_state["profile_dfs"][selected_profile])
+status_text = st.session_state["profile_status"].get(selected_profile, "Ready")
 
 st.sidebar.divider()
 st.sidebar.header("Date & Data")
 selected_date = st.sidebar.date_input("Selected Day", value=date.today())
 st.sidebar.caption(f"{status_text} • {len(df)} rows")
 
-if not is_guest and st.sidebar.button("Reload Profile from GitHub", use_container_width=True):
+if st.sidebar.button("Reload Profile from GitHub", use_container_width=True):
     loaded_df, sha_val, status_msg = load_profile_df(selected_profile)
     st.session_state["profile_dfs"][selected_profile] = loaded_df
     st.session_state["profile_shas"][selected_profile] = sha_val
@@ -683,27 +777,20 @@ if uploaded_file is not None:
             f = pd.to_numeric(loaded.get("Fat", 0.0), errors="coerce").fillna(0.0)
             loaded["Calories"] = (p * 4) + (c * 4) + (f * 9)
         merged = _normalize_df(pd.concat([df, loaded], ignore_index=True))
-        if is_guest:
-            st.session_state["guest_df"] = merged
-            st.sidebar.success("Imported into Guest session.")
-        else:
-            ok, msg = save_profile_df(selected_profile, merged, note=f"Import CSV for {selected_profile}")
-            st.session_state["profile_dfs"][selected_profile] = merged
-            st.session_state["profile_status"][selected_profile] = msg
-            st.sidebar.success(msg) if ok else st.sidebar.warning(msg)
+        ok, msg = save_profile_df(selected_profile, merged, note=f"Import CSV for {selected_profile}")
+        st.session_state["profile_dfs"][selected_profile] = merged
+        st.session_state["profile_status"][selected_profile] = msg
+        st.sidebar.success(msg) if ok else st.sidebar.warning(msg)
         st.rerun()
 
 st.sidebar.divider()
 if st.sidebar.button(f"Clear {selected_profile}'s Logs ({selected_date.strftime('%Y-%m-%d')})", use_container_width=True):
     filtered = _normalize_df(df[df["Date"] != selected_date])
-    if is_guest:
-        st.session_state["guest_df"] = filtered
-    else:
-        ok, msg = save_profile_df(
-            selected_profile, filtered, note=f"Clear {selected_profile} logs for {selected_date.strftime('%Y-%m-%d')}"
-        )
-        st.session_state["profile_dfs"][selected_profile] = filtered
-        st.session_state["profile_status"][selected_profile] = msg
+    ok, msg = save_profile_df(
+        selected_profile, filtered, note=f"Clear {selected_profile} logs for {selected_date.strftime('%Y-%m-%d')}"
+    )
+    st.session_state["profile_dfs"][selected_profile] = filtered
+    st.session_state["profile_status"][selected_profile] = msg
     st.rerun()
 
 
@@ -753,44 +840,26 @@ def edit_day_intake_modal():
             ]
         )
 
-        current_df = _normalize_df(
-            st.session_state["guest_df"] if is_guest else st.session_state["profile_dfs"][selected_profile]
-        )
+        current_df = _normalize_df(st.session_state["profile_dfs"][selected_profile])
         if mode == "Replace day's total":
             current_df = current_df[current_df["Date"] != target_date]
 
         updated_df = _normalize_df(pd.concat([current_df, new_entry], ignore_index=True))
-        if is_guest:
-            st.session_state["guest_df"] = updated_df
-            st.success(f"Saved for Guest session! ({est.calories} kcal)")
-        else:
-            ok, msg = save_profile_df(
-                selected_profile,
-                updated_df,
-                note=f"Log intake for {selected_profile} ({target_date.strftime('%Y-%m-%d')})",
-            )
-            st.session_state["profile_dfs"][selected_profile] = updated_df
-            st.session_state["profile_status"][selected_profile] = msg
-            st.success(f"Saved! ({est.calories} kcal) — {msg}") if ok else st.warning(msg)
+        ok, msg = save_profile_df(
+            selected_profile,
+            updated_df,
+            note=f"Log intake for {selected_profile} ({target_date.strftime('%Y-%m-%d')})",
+        )
+        st.session_state["profile_dfs"][selected_profile] = updated_df
+        st.session_state["profile_status"][selected_profile] = msg
+        st.success(f"Saved! ({est.calories} kcal) — {msg}") if ok else st.warning(msg)
         st.rerun()
 
 
-# --- 9. Header, Theme Switcher (Top Right) & Button ---
-head_col, theme_col, btn_col = st.columns([2.6, 0.9, 1.1])
+# --- 9. Header & Button ---
+head_col, btn_col = st.columns([3.5, 1.2])
 with head_col:
     st.title(f"Daily Macro Dashboard — {selected_profile}")
-with theme_col:
-    st.write("")
-    theme_names = list(THEMES.keys())
-    chosen_theme = st.selectbox(
-        "Theme",
-        options=theme_names,
-        index=theme_names.index(st.session_state["theme_name"]),
-        label_visibility="collapsed",
-    )
-    if chosen_theme != st.session_state["theme_name"]:
-        st.session_state["theme_name"] = chosen_theme
-        st.rerun()
 with btn_col:
     st.write("")
     if st.button(f"Edit Day Intake ({selected_date.strftime('%b %d')})", type="primary", use_container_width=True):
@@ -886,16 +955,13 @@ with top_right:
         if not today_entries.empty:
             if st.button("Clear This Day", use_container_width=True):
                 filtered = _normalize_df(df[df["Date"] != selected_date])
-                if is_guest:
-                    st.session_state["guest_df"] = filtered
-                else:
-                    ok, msg = save_profile_df(
-                        selected_profile,
-                        filtered,
-                        note=f"Clear {selected_profile} logs for {selected_date.strftime('%Y-%m-%d')}",
-                    )
-                    st.session_state["profile_dfs"][selected_profile] = filtered
-                    st.session_state["profile_status"][selected_profile] = msg
+                ok, msg = save_profile_df(
+                    selected_profile,
+                    filtered,
+                    note=f"Clear {selected_profile} logs for {selected_date.strftime('%Y-%m-%d')}",
+                )
+                st.session_state["profile_dfs"][selected_profile] = filtered
+                st.session_state["profile_status"][selected_profile] = msg
                 st.rerun()
 
 st.divider()
@@ -922,3 +988,44 @@ with bot_right:
         date_val=f"{month_start} – {month_end}",
         stats=month_avg,
     )
+
+# --- 13. Rotating Footer Facts (5.5s each, italics, no heading) ---
+FOOTER_FACTS = [
+    "Eating dal for protein is like drinking beer for hydration",
+    "Almonds are not a protein snack. If you eat enough almonds to hit 30 g of protein, you’ll also hit your calorie limit for the week.",
+    "Calling sprouts a protein source is like calling 5000 steps strength training",
+    "Chickpeas for protein is like installing a check valve for throttling",
+]
+
+components.html(
+    f"""
+    <div id="macro-fact-ticker" style="
+        text-align: center;
+        font-style: italic;
+        font-family: 'Source Sans Pro', sans-serif;
+        font-size: 0.95rem;
+        color: {THEME['sub_text']};
+        padding: 14px 12px 6px 12px;
+        min-height: 44px;
+        transition: opacity 0.35s ease;
+    "></div>
+    <script>
+    (function() {{
+        const facts = {json.dumps(FOOTER_FACTS)};
+        const el = document.getElementById('macro-fact-ticker');
+        let idx = 0;
+        function showFact() {{
+            el.style.opacity = 0;
+            setTimeout(() => {{
+                el.textContent = facts[idx];
+                el.style.opacity = 1;
+                idx = (idx + 1) % facts.length;
+            }}, 300);
+        }}
+        showFact();
+        setInterval(showFact, 5500);
+    }})();
+    </script>
+    """,
+    height=56,
+)
