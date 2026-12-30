@@ -179,9 +179,35 @@ def apply_theme_css(t: dict):
                 background-color: {t['widget_hover']} !important;
             }}
             [data-testid="stPopoverBody"] {{
-                background-color: {t['container_bg']} !important;
-                border: 1px solid {t['container_border']} !important;
-                color: {t['main_text']} !important;
+                background-color: #E7E5E0 !important;
+                border: 1px solid #8E918B !important;
+                color: #111827 !important;
+            }}
+            [data-testid="stPopoverBody"] label,
+            [data-testid="stPopoverBody"] span,
+            [data-testid="stPopoverBody"] p {{
+                color: #111827 !important;
+                font-weight: 600 !important;
+            }}
+            /* Per-theme bullet/radio colors inside the theme popover */
+            [data-testid="stPopoverBody"] [role="radiogroup"] label {{
+                padding: 4px 8px;
+                border-radius: 6px;
+            }}
+            [data-testid="stPopoverBody"] [role="radiogroup"] label:has(input[value="Muted Grey"]) > div:first-child {{
+                border-color: #6B7280 !important;
+                background-color: #6B7280 !important;
+            }}
+            [data-testid="stPopoverBody"] [role="radiogroup"] label:has(input[value="Dark"]) > div:first-child {{
+                border-color: #111827 !important;
+                background-color: #111827 !important;
+            }}
+            [data-testid="stPopoverBody"] [role="radiogroup"] label:has(input[value="Blue Aqua"]) > div:first-child {{
+                border-color: #0EA5E9 !important;
+                background-color: #0EA5E9 !important;
+            }}
+            [data-testid="stPopoverBody"] [role="radiogroup"] input[type="radio"] {{
+                accent-color: #111827;
             }}
             [data-testid="stExpander"] summary,
             [data-testid="stExpander"] details > summary {{
