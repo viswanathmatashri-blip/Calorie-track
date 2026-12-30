@@ -14,84 +14,190 @@ from pydantic import BaseModel
 
 st.set_page_config(page_title="Macro Tracker Dashboard", layout="wide")
 
-# --- Background & Widget Styling (#B9BBB6 / Date Tile #5A6068) ---
-st.markdown(
-    """
-    <style>
-        /* Main app background */
-        .stApp {
-            background-color: #B9BBB6;
-            color: #111827;
-        }
-        /* Sidebar background (slightly darker for subtle contrast) */
-        [data-testid="stSidebar"] {
-            background-color: #A6A9A3;
-            color: #111827;
-        }
-        /* Top header bar background */
-        header[data-testid="stHeader"] {
-            background-color: #B9BBB6;
-        }
-        /* Keep headings, labels, and markdown readable on light grey */
-        .stApp h1, .stApp h2, .stApp h3, .stApp p, .stApp label, .stApp span {
-            color: #111827;
-        }
-        /* Bordered container background */
-        [data-testid="stVerticalBlockBorderWrapper"] {
-            background-color: #D7D2CB;
-        }
-        /* Match black inputs, selectbox, file uploader, and buttons to Date tile grey (#5A6068) */
-        [data-testid="stDateInput"] input,
-        [data-testid="stDateInput"] > div > div,
-        [data-testid="stTextInput"] input,
-        [data-testid="stSelectbox"] > div > div,
-        [data-testid="stFileUploaderDropzone"],
-        .stButton > button,
-        .stDownloadButton > button {
-            background-color: #5A6068 !important;
-            border: 1px solid #43484E !important;
-            color: #FFFFFF !important;
-        }
-        [data-testid="stDateInput"] input,
-        [data-testid="stTextInput"] input,
-        [data-testid="stSelectbox"] > div > div *,
-        [data-testid="stFileUploaderDropzone"] *,
-        .stButton > button *,
-        .stDownloadButton > button * {
-            color: #FFFFFF !important;
-        }
-        [data-testid="stFileUploaderDropzone"] button {
-            background-color: #43484E !important;
-            border-color: #374151 !important;
-        }
-        .stButton > button:hover,
-        .stDownloadButton > button:hover,
-        [data-testid="stFileUploaderDropzone"]:hover {
-            background-color: #4B5158 !important;
-        }
-        /* Expander header ("Create Profile ID") -> Date tile grey (#5A6068) with white text */
-        [data-testid="stExpander"] summary,
-        [data-testid="stExpander"] details > summary {
-            background-color: #5A6068 !important;
-            border: 1px solid #43484E !important;
-            border-radius: 8px !important;
-            color: #FFFFFF !important;
-        }
-        [data-testid="stExpander"] summary *,
-        [data-testid="stExpander"] summary svg {
-            color: #FFFFFF !important;
-            fill: #FFFFFF !important;
-        }
-        [data-testid="stExpander"] summary:hover {
-            background-color: #4B5158 !important;
-        }
-        [data-testid="stExpander"] [data-testid="stExpanderDetails"] {
-            background-color: #A6A9A3 !important;
-        }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+# --- 0. Theme Definitions ---
+THEMES = {
+    "Muted Grey": {
+        "app_bg": "#B9BBB6",
+        "sidebar_bg": "#A6A9A3",
+        "sidebar_text": "#111827",
+        "header_bg": "#B9BBB6",
+        "main_text": "#111827",
+        "sub_text": "#374151",
+        "container_bg": "#D7D2CB",
+        "container_border": "#8E918B",
+        "widget_bg": "#5A6068",
+        "widget_border": "#43484E",
+        "widget_hover": "#4B5158",
+        "widget_text": "#FFFFFF",
+        "primary_btn_bg": "#5A6068",
+        "primary_btn_border": "#43484E",
+        "primary_btn_text": "#FFFFFF",
+        "expander_body_bg": "#A6A9A3",
+        "tiles": {
+            "Date":    {"bg": "#5A6068", "border": "#43484E", "accent": "#E5E7EB", "text": "#FFFFFF", "sub": "#D1D5DB"},
+            "Calorie": {"bg": "#C28E2C", "border": "#9E7221", "accent": "#FEF3C7", "text": "#FFFFFF", "sub": "#FDE68A"},
+            "Protein": {"bg": "#634B9E", "border": "#4E3A7E", "accent": "#EDE9FE", "text": "#FFFFFF", "sub": "#DDD6FE"},
+            "Carbs":   {"bg": "#2B8A7E", "border": "#206B62", "accent": "#CCFBF1", "text": "#FFFFFF", "sub": "#99F6E4"},
+            "Fat":     {"bg": "#C46D2E", "border": "#9E5522", "accent": "#FFEDD5", "text": "#FFFFFF", "sub": "#FED7AA"},
+            "Fibre":   {"bg": "#2F8F5B", "border": "#236F46", "accent": "#D1FAE5", "text": "#FFFFFF", "sub": "#A7F3D0"},
+            "Water":   {"bg": "#2E7FA8", "border": "#226384", "accent": "#E0F2FE", "text": "#FFFFFF", "sub": "#BAE6FD"},
+        },
+    },
+    "Dark": {
+        "app_bg": "#111315",
+        "sidebar_bg": "#181B1F",
+        "sidebar_text": "#F3F4F6",
+        "header_bg": "#111315",
+        "main_text": "#F9FAFB",
+        "sub_text": "#9CA3AF",
+        "container_bg": "#181B1F",
+        "container_border": "#30363D",
+        "widget_bg": "#22272E",
+        "widget_border": "#373E47",
+        "widget_hover": "#2D333B",
+        "widget_text": "#F3F4F6",
+        "primary_btn_bg": "#E14D63",
+        "primary_btn_border": "#C93B50",
+        "primary_btn_text": "#FFFFFF",
+        "expander_body_bg": "#181B1F",
+        "tiles": {
+            "Date":    {"bg": "#1E293B", "border": "#334155", "accent": "#94A3B8", "text": "#FFFFFF", "sub": "#94A3B8"},
+            "Calorie": {"bg": "#3A1D22", "border": "#9F3A47", "accent": "#FB7185", "text": "#FFFFFF", "sub": "#FDA4AF"},
+            "Protein": {"bg": "#172536", "border": "#2F6690", "accent": "#60A5FA", "text": "#FFFFFF", "sub": "#93C5FD"},
+            "Carbs":   {"bg": "#3B2D10", "border": "#A16207", "accent": "#FBBF24", "text": "#FFFFFF", "sub": "#FDE68A"},
+            "Fat":     {"bg": "#3A2012", "border": "#B45309", "accent": "#FB923C", "text": "#FFFFFF", "sub": "#FDBA74"},
+            "Fibre":   {"bg": "#122B21", "border": "#1F7A54", "accent": "#34D399", "text": "#FFFFFF", "sub": "#6EE7B7"},
+            "Water":   {"bg": "#0F2B36", "border": "#0E7490", "accent": "#22D3EE", "text": "#FFFFFF", "sub": "#67E8F9"},
+        },
+    },
+    "Blue Aqua": {
+        "app_bg": "#FFFFFF",
+        "sidebar_bg": "#14619E",
+        "sidebar_text": "#FFFFFF",
+        "header_bg": "#FFFFFF",
+        "main_text": "#0F2942",
+        "sub_text": "#476582",
+        "container_bg": "#F4FAFE",
+        "container_border": "#BAE6FD",
+        "widget_bg": "#0F4C81",
+        "widget_border": "#0A3A63",
+        "widget_hover": "#165D9A",
+        "widget_text": "#FFFFFF",
+        "primary_btn_bg": "#1DA1F2",
+        "primary_btn_border": "#1583C9",
+        "primary_btn_text": "#FFFFFF",
+        "expander_body_bg": "#12568C",
+        "tiles": {
+            "Date":    {"bg": "#14619E", "border": "#0F4C81", "accent": "#DBEAFE", "text": "#FFFFFF", "sub": "#BFDBFE"},
+            "Calorie": {"bg": "#3CCBF7", "border": "#1BB6E8", "accent": "#ECFEFF", "text": "#FFFFFF", "sub": "#CFFAFE"},
+            "Protein": {"bg": "#1769AA", "border": "#114F82", "accent": "#DBEAFE", "text": "#FFFFFF", "sub": "#BFDBFE"},
+            "Carbs":   {"bg": "#1AA6E8", "border": "#1285BD", "accent": "#E0F2FE", "text": "#FFFFFF", "sub": "#BAE6FD"},
+            "Fat":     {"bg": "#0E4B7D", "border": "#0A385E", "accent": "#DBEAFE", "text": "#FFFFFF", "sub": "#93C5FD"},
+            "Fibre":   {"bg": "#00A3C4", "border": "#00829E", "accent": "#CFFAFE", "text": "#FFFFFF", "sub": "#A5F3FC"},
+            "Water":   {"bg": "#0EA5E9", "border": "#0284C7", "accent": "#E0F2FE", "text": "#FFFFFF", "sub": "#BAE6FD"},
+        },
+    },
+}
+
+if "theme_name" not in st.session_state or st.session_state["theme_name"] not in THEMES:
+    st.session_state["theme_name"] = "Muted Grey"
+
+THEME = THEMES[st.session_state["theme_name"]]
+TILE_COLORS = THEME["tiles"]
+
+
+def apply_theme_css(t: dict):
+    st.markdown(
+        f"""
+        <style>
+            .stApp {{
+                background-color: {t['app_bg']};
+                color: {t['main_text']};
+            }}
+            [data-testid="stSidebar"] {{
+                background-color: {t['sidebar_bg']};
+                color: {t['sidebar_text']};
+            }}
+            [data-testid="stSidebar"] h1,
+            [data-testid="stSidebar"] h2,
+            [data-testid="stSidebar"] h3,
+            [data-testid="stSidebar"] p,
+            [data-testid="stSidebar"] label,
+            [data-testid="stSidebar"] span,
+            [data-testid="stSidebar"] .stCaption {{
+                color: {t['sidebar_text']} !important;
+            }}
+            header[data-testid="stHeader"] {{
+                background-color: {t['header_bg']};
+            }}
+            .stApp h1, .stApp h2, .stApp h3, .stApp p, .stApp label, .stApp span {{
+                color: {t['main_text']};
+            }}
+            [data-testid="stVerticalBlockBorderWrapper"] {{
+                background-color: {t['container_bg']};
+                border-color: {t['container_border']} !important;
+            }}
+            [data-testid="stDateInput"] input,
+            [data-testid="stDateInput"] > div > div,
+            [data-testid="stTextInput"] input,
+            [data-testid="stSelectbox"] > div > div,
+            [data-testid="stFileUploaderDropzone"],
+            .stButton > button,
+            .stDownloadButton > button {{
+                background-color: {t['widget_bg']} !important;
+                border: 1px solid {t['widget_border']} !important;
+                color: {t['widget_text']} !important;
+            }}
+            [data-testid="stDateInput"] input,
+            [data-testid="stTextInput"] input,
+            [data-testid="stSelectbox"] > div > div *,
+            [data-testid="stFileUploaderDropzone"] *,
+            .stButton > button *,
+            .stDownloadButton > button * {{
+                color: {t['widget_text']} !important;
+            }}
+            [data-testid="stFileUploaderDropzone"] button {{
+                background-color: {t['widget_border']} !important;
+                border-color: {t['widget_border']} !important;
+            }}
+            .stButton > button[kind="primary"] {{
+                background-color: {t['primary_btn_bg']} !important;
+                border: 1px solid {t['primary_btn_border']} !important;
+                color: {t['primary_btn_text']} !important;
+            }}
+            .stButton > button[kind="primary"] * {{
+                color: {t['primary_btn_text']} !important;
+            }}
+            .stButton > button:hover,
+            .stDownloadButton > button:hover,
+            [data-testid="stFileUploaderDropzone"]:hover {{
+                background-color: {t['widget_hover']} !important;
+            }}
+            [data-testid="stExpander"] summary,
+            [data-testid="stExpander"] details > summary {{
+                background-color: {t['widget_bg']} !important;
+                border: 1px solid {t['widget_border']} !important;
+                border-radius: 8px !important;
+                color: {t['widget_text']} !important;
+            }}
+            [data-testid="stExpander"] summary *,
+            [data-testid="stExpander"] summary svg {{
+                color: {t['widget_text']} !important;
+                fill: {t['widget_text']} !important;
+            }}
+            [data-testid="stExpander"] summary:hover {{
+                background-color: {t['widget_hover']} !important;
+            }}
+            [data-testid="stExpander"] [data-testid="stExpanderDetails"] {{
+                background-color: {t['expander_body_bg']} !important;
+            }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+apply_theme_css(THEME)
 
 GUEST_PROFILE = "Guest"
 LEGACY_LOCAL_PARQUET = "macro_log.parquet"
@@ -353,18 +459,7 @@ def init_state():
             st.session_state["active_profile"] = GUEST_PROFILE
 
 
-# --- 3. Color Palette for Tiles (Toned-Down / Muted Version) ---
-TILE_COLORS = {
-    "Date": {"bg": "#5A6068", "border": "#43484E", "accent": "#E5E7EB", "text": "#FFFFFF", "sub": "#D1D5DB"},
-    "Calorie": {"bg": "#C28E2C", "border": "#9E7221", "accent": "#FEF3C7", "text": "#FFFFFF", "sub": "#FDE68A"},
-    "Protein": {"bg": "#634B9E", "border": "#4E3A7E", "accent": "#EDE9FE", "text": "#FFFFFF", "sub": "#DDD6FE"},
-    "Carbs": {"bg": "#2B8A7E", "border": "#206B62", "accent": "#CCFBF1", "text": "#FFFFFF", "sub": "#99F6E4"},
-    "Fat": {"bg": "#C46D2E", "border": "#9E5522", "accent": "#FFEDD5", "text": "#FFFFFF", "sub": "#FED7AA"},
-    "Fibre": {"bg": "#2F8F5B", "border": "#236F46", "accent": "#D1FAE5", "text": "#FFFFFF", "sub": "#A7F3D0"},
-    "Water": {"bg": "#2E7FA8", "border": "#226384", "accent": "#E0F2FE", "text": "#FFFFFF", "sub": "#BAE6FD"},
-}
-
-
+# --- 3. Tile Rendering ---
 def render_tile(label: str, value: str, subtext: str = ""):
     c = TILE_COLORS[label]
     sub_html = f"<div style='font-size:0.78rem; color:{c['sub']}; margin-top:4px;'>{subtext}</div>" if subtext else ""
@@ -680,10 +775,22 @@ def edit_day_intake_modal():
         st.rerun()
 
 
-# --- 9. Header & Button ---
-head_col, btn_col = st.columns([3, 1.2])
+# --- 9. Header, Theme Switcher (Top Right) & Button ---
+head_col, theme_col, btn_col = st.columns([2.6, 0.9, 1.1])
 with head_col:
     st.title(f"Daily Macro Dashboard — {selected_profile}")
+with theme_col:
+    st.write("")
+    theme_names = list(THEMES.keys())
+    chosen_theme = st.selectbox(
+        "Theme",
+        options=theme_names,
+        index=theme_names.index(st.session_state["theme_name"]),
+        label_visibility="collapsed",
+    )
+    if chosen_theme != st.session_state["theme_name"]:
+        st.session_state["theme_name"] = chosen_theme
+        st.rerun()
 with btn_col:
     st.write("")
     if st.button(f"Edit Day Intake ({selected_date.strftime('%b %d')})", type="primary", use_container_width=True):
@@ -755,7 +862,7 @@ with top_right:
                 item_text = str(row["FoodInput"]).strip() or str(row["Notes"]).strip() or "Logged entry"
                 st.markdown(
                     f"**{idx}.** {item_text}  \n"
-                    f"<span style='color:#374151; font-size:0.85rem;'>"
+                    f"<span style='color:{THEME['sub_text']}; font-size:0.85rem;'>"
                     f"{int(row['Calories'])} kcal &nbsp;|&nbsp; P: {row['Protein']:.1f}g &nbsp;|&nbsp; "
                     f"C: {row['Carbs']:.1f}g &nbsp;|&nbsp; F: {row['Fat']:.1f}g &nbsp;|&nbsp; "
                     f"Fib: {row['Fibre']:.1f}g &nbsp;|&nbsp; W: {row['Water']:.2f}L"
