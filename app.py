@@ -100,7 +100,7 @@ THEMES = {
     },
 }
 
-# Sync theme via query param (so top-right icon menu can switch themes cleanly)
+# Sync theme via query param (session_state also holds active selection)
 qp_theme = st.query_params.get("theme")
 if qp_theme in THEMES:
     st.session_state["theme_name"] = qp_theme
@@ -203,14 +203,16 @@ def apply_theme_css(t: dict):
 
 
 def render_top_right_theme_icon(current_theme: str, theme_colors: dict):
-    """Injects a small palette icon button with a theme dropdown just to the left of Share."""
+    """Injects a palette icon button with a theme dropdown just to the left of Share."""
     options_html = ""
     for name in THEMES.keys():
         active = "font-weight:700;" if name == current_theme else ""
         options_html += (
-            f'<div class="theme-opt" data-theme="{name}" '
-            f'style="padding:7px 12px;cursor:pointer;font-size:13px;border-radius:6px;{active}">'
-            f'{name}</div>'
+            f'<a class="theme-opt" href="?theme={requests.utils.quote(name)}" target="_top" '
+            f'data-theme="{name}" '
+            f'style="display:block;text-decoration:none;padding:7px 12px;cursor:pointer;'
+            f'font-size:13px;border-radius:6px;color:{theme_colors["main_text"]};{active}">'
+            f'{name}</a>'
         )
 
     components.html(
@@ -231,7 +233,7 @@ def render_top_right_theme_icon(current_theme: str, theme_colors: dict):
             host.style.zIndex = '99999';
 
             host.innerHTML = `
-                <button id="theme-icon-btn" title="Switch theme" style="
+                <button id="theme-icon-btn" type="button" title="Switch theme" style="
                     background: {theme_colors['widget_bg']};
                     color: {theme_colors['widget_text']};
                     border: 1px solid {theme_colors['widget_border']};
@@ -250,7 +252,7 @@ def render_top_right_theme_icon(current_theme: str, theme_colors: dict):
                     position: absolute;
                     top: 38px;
                     right: 0;
-                    min-width: 145px;
+                    min-width: 155px;
                     background: {theme_colors['container_bg']};
                     color: {theme_colors['main_text']};
                     border: 1px solid {theme_colors['container_border']};
@@ -279,26 +281,40 @@ def render_top_right_theme_icon(current_theme: str, theme_colors: dict):
             const btn = doc.getElementById('theme-icon-btn');
             const menu = doc.getElementById('theme-menu');
 
-            btn.onclick = (e) => {{
+            btn.addEventListener('click', (e) => {{
+                e.preventDefault();
                 e.stopPropagation();
                 menu.style.display = (menu.style.display === 'block') ? 'none' : 'block';
-            }};
-
-            doc.addEventListener('click', (e) => {{
-                if (!host.contains(e.target)) {{
-                    menu.style.display = 'none';
-                }}
             }});
 
+            if (!doc.__themeDocClickBound) {{
+                doc.__themeDocClickBound = true;
+                doc.addEventListener('click', (e) => {{
+                    const currentHost = doc.getElementById('theme-switcher-host');
+                    const currentMenu = doc.getElementById('theme-menu');
+                    if (currentHost && currentMenu && !currentHost.contains(e.target)) {{
+                        currentMenu.style.display = 'none';
+                    }}
+                }});
+            }}
+
             menu.querySelectorAll('.theme-opt').forEach((el) => {{
-                el.onmouseenter = () => {{ el.style.background = '{theme_colors['widget_hover']}'; el.style.color = '#FFFFFF'; }};
-                el.onmouseleave = () => {{ el.style.background = 'transparent'; el.style.color = '{theme_colors['main_text']}'; }};
-                el.onclick = () => {{
+                el.addEventListener('mouseenter', () => {{
+                    el.style.background = '{theme_colors['widget_hover']}';
+                    el.style.color = '#FFFFFF';
+                }});
+                el.addEventListener('mouseleave', () => {{
+                    el.style.background = 'transparent';
+                    el.style.color = '{theme_colors['main_text']}';
+                }});
+                el.addEventListener('click', (e) => {{
                     const chosen = el.getAttribute('data-theme');
-                    const url = new URL(window.parent.location.href);
-                    url.searchParams.set('theme', chosen);
-                    window.parent.location.assign(url.toString());
-                }};
+                    try {{
+                        const parentUrl = new URL(window.parent.location.href);
+                        parentUrl.searchParams.set('theme', chosen);
+                        el.setAttribute('href', parentUrl.toString());
+                    }} catch (_) {{}}
+                }});
             }});
         }})();
         </script>
