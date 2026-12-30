@@ -386,12 +386,20 @@ def load_footer_facts_from_github(repo: str, branch: str, has_token: bool) -> li
         raw, _ = gh_get_file("facts.txt")
         if raw is None:
             return fallback
-        lines = [line.strip() for line in raw.decode("utf-8").splitlines() if line.strip()]
+        lines = [
+            line.strip().strip('"').strip("'")
+            for line in raw.decode("utf-8").splitlines()
+            if line.strip()
+        ]
         return lines or fallback
     except Exception:
         if os.path.exists("facts.txt"):
             with open("facts.txt", "r", encoding="utf-8") as f:
-                lines = [line.strip() for line in f.read().splitlines() if line.strip()]
+                lines = [
+                    line.strip().strip('"').strip("'")
+                    for line in f.read().splitlines()
+                    if line.strip()
+                ]
             if lines:
                 return lines
         return fallback
@@ -930,6 +938,27 @@ with top_right:
                 st.session_state["profile_dfs"][selected_profile] = filtered
                 st.session_state["profile_status"][selected_profile] = msg
                 st.rerun()
+
+    if int(today_stats.get("Calories", 0)) < 1200:
+        st.markdown(
+            f"""
+            <div style="
+                background-color:{THEME['container_bg']};
+                border:1.5px solid {THEME['container_border']};
+                border-left:5px solid #C28E2C;
+                border-radius:12px;
+                padding:14px 16px;
+                margin-top:12px;
+                color:{THEME['main_text']};
+                font-size:0.98rem;
+                font-weight:600;
+                line-height:1.45;
+            ">
+                😿 Low-Fuel Alert: You eat like a cat, while you're a human —please eat more.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
 st.divider()
 
