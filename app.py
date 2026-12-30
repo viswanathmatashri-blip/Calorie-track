@@ -514,6 +514,7 @@ def init_state():
     st.session_state.setdefault("profile_dfs", {})
     st.session_state.setdefault("profile_shas", {})
     st.session_state.setdefault("profile_status", {})
+    st.session_state.setdefault("quick_estimate", None)
 
     if "active_profile" not in st.session_state:
         if st.session_state["profiles"]:
@@ -592,7 +593,7 @@ FALLBACK_MODELS = [
 ]
 
 
-# --- 5. Pydantic Schema ---
+# --- 5. Pydantic Schemas ---
 class MacroEstimate(BaseModel):
     protein_g: float
     carbs_g: float
@@ -601,6 +602,17 @@ class MacroEstimate(BaseModel):
     water_l: float
     calories: int
     summary: str
+
+
+class QuickMacroEstimate(BaseModel):
+    protein_g: float
+    carbs_g: float
+    fat_g: float
+    fibre_g: float
+    water_l: float
+    calories: int
+    notes: str
+    assumptions: list[str]
 
 
 # --- 6. Initialize API Key ---
@@ -638,6 +650,36 @@ def analyze_food(food_text: str, key: str) -> MacroEstimate:
             continue
 
     raise RuntimeError(f"Could not analyze intake right now. Please try again. ({last_error})")
+
+
+def estimate_food_quick(food_text: str, key: str) -> QuickMacroEstimate:
+    client = genai.Client(api_key=key)
+    prompt = (
+        "Estimate approximate calories and macros for the food/drink description below WITHOUT logging it. "
+        "Return protein_g, carbs_g, fat_g, fibre_g, water_l, calories, concise notes, and a list of "
+        "specific assumptions (portion sizes, raw vs cooked weight, oil/cooking method, brand/type).\n\n"
+        f"Food: {food_text}"
+    )
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=QuickMacroEstimate,
+        temperature=0.2,
+    )
+
+    last_error = None
+    for model_name in FALLBACK_MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=config,
+            )
+            return QuickMacroEstimate.model_validate_json(response.text)
+        except Exception as e:
+            last_error = e
+            continue
+
+    raise RuntimeError(f"Could not estimate macros right now. Please try again. ({last_error})")
 
 
 # --- 7. Init State & Profile Switcher ---
@@ -757,7 +799,7 @@ if st.sidebar.button(f"Clear {selected_profile}'s Logs ({selected_date.strftime(
     st.rerun()
 
 
-# --- 8. Modal Dialog for "Edit Day Intake" ---
+# --- 8. Modal Dialogs ---
 @st.dialog(f"Edit Day Intake — {selected_profile} ({selected_date.strftime('%Y-%m-%d')})")
 def edit_day_intake_modal():
     target_date = st.date_input("Date", value=selected_date)
@@ -819,8 +861,44 @@ def edit_day_intake_modal():
         st.rerun()
 
 
-# --- 9. Header, Theme Popover (next to profile name) & Button ---
-head_col, theme_col, btn_col = st.columns([3.4, 0.55, 1.35], vertical_alignment="center")
+@st.dialog("Quick Macro Estimator (No Log)")
+def quick_estimator_modal():
+    food_query = st.text_area(
+        "Enter any food or meal to estimate:",
+        placeholder="e.g., 2 paneer parathas with butter, 1 cup curd, 1 scoop whey",
+        height=130,
+    )
+    if st.button("Estimate Macros", type="primary", use_container_width=True):
+        if not api_key:
+            st.error("Please add your API key first.")
+            return
+        if not food_query.strip():
+            st.warning("Enter a food description first.")
+            return
+
+        with st.spinner("Estimating macros & assumptions..."):
+            try:
+                est = estimate_food_quick(food_query.strip(), api_key)
+            except Exception as e:
+                st.error(f"Error: {e}")
+                return
+
+        st.session_state["quick_estimate"] = {
+            "query": food_query.strip(),
+            "calories": int(est.calories),
+            "protein_g": round(est.protein_g, 1),
+            "carbs_g": round(est.carbs_g, 1),
+            "fat_g": round(est.fat_g, 1),
+            "fibre_g": round(est.fibre_g, 1),
+            "water_l": round(est.water_l, 2),
+            "notes": est.notes.strip(),
+            "assumptions": [a.strip() for a in est.assumptions if a.strip()],
+        }
+        st.rerun()
+
+
+# --- 9. Header, Theme Popover & Compact Action Icons ---
+head_col, theme_col, edit_col, est_col = st.columns([4.7, 0.45, 0.45, 0.45], vertical_alignment="center")
 with head_col:
     st.title(f"Daily Macro Dashboard — {selected_profile}")
 with theme_col:
@@ -836,9 +914,12 @@ with theme_col:
             st.session_state["theme_name"] = chosen_theme
             st.query_params["theme"] = chosen_theme
             st.rerun()
-with btn_col:
-    if st.button(f"Edit Day Intake ({selected_date.strftime('%b %d')})", type="primary", use_container_width=True):
+with edit_col:
+    if st.button("✏️", help=f"Edit Day Intake ({selected_date.strftime('%b %d')})", type="primary", use_container_width=True):
         edit_day_intake_modal()
+with est_col:
+    if st.button("🧮", help="Quick Macro Estimator (shows below Food Intake List)", use_container_width=True):
+        quick_estimator_modal()
 
 # --- 10. Prepare Daily & Rolling Averages ---
 if not df.empty:
@@ -881,7 +962,7 @@ def get_avg_dict(days: int) -> tuple[dict, int]:
 week_avg, week_days = get_avg_dict(7)
 month_avg, month_days = get_avg_dict(30)
 
-# --- 11. TOP ROW: Daily Tiles (Left) | Food Intake List (Right) ---
+# --- 11. TOP ROW: Daily Tiles (Left) | Food Intake List + Estimator Output (Right) ---
 top_left, top_right = st.columns(2, gap="large")
 
 with top_left:
@@ -900,7 +981,7 @@ with top_right:
 
     with st.container(border=True):
         if today_entries.empty:
-            st.write(f"No food logged for **{selected_profile}** on this day yet. Click **Edit Day Intake** to add meals.")
+            st.write(f"No food logged for **{selected_profile}** on this day yet. Click **✏️** to add meals.")
         else:
             for idx, (_, row) in enumerate(today_entries.iterrows(), start=1):
                 item_text = str(row["FoodInput"]).strip() or str(row["Notes"]).strip() or "Logged entry"
@@ -938,6 +1019,33 @@ with top_right:
                 st.session_state["profile_dfs"][selected_profile] = filtered
                 st.session_state["profile_status"][selected_profile] = msg
                 st.rerun()
+
+    quick_est = st.session_state.get("quick_estimate")
+    if quick_est:
+        with st.container(border=True):
+            hdr_l, hdr_r = st.columns([4, 1], vertical_alignment="center")
+            with hdr_l:
+                st.markdown("**Quick Macro Estimate**")
+                st.caption(quick_est["query"])
+            with hdr_r:
+                if st.button("Clear", key="clear_quick_est", use_container_width=True):
+                    st.session_state["quick_estimate"] = None
+                    st.rerun()
+
+            st.markdown(
+                f"**{quick_est['calories']} kcal** &nbsp;|&nbsp; "
+                f"P: {quick_est['protein_g']:.1f}g &nbsp;|&nbsp; "
+                f"C: {quick_est['carbs_g']:.1f}g &nbsp;|&nbsp; "
+                f"F: {quick_est['fat_g']:.1f}g &nbsp;|&nbsp; "
+                f"Fib: {quick_est['fibre_g']:.1f}g &nbsp;|&nbsp; "
+                f"W: {quick_est['water_l']:.2f}L"
+            )
+            if quick_est.get("notes"):
+                st.markdown(f"**Notes:** {quick_est['notes']}")
+            if quick_est.get("assumptions"):
+                st.markdown("**Assumptions:**")
+                for a in quick_est["assumptions"]:
+                    st.markdown(f"- {a}")
 
     if 0 < int(today_stats.get("Calories", 0)) < 1000:
         st.markdown(
