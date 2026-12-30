@@ -100,12 +100,9 @@ THEMES = {
     },
 }
 
-# Sync theme via query param (session_state also holds active selection)
-qp_theme = st.query_params.get("theme")
-if qp_theme in THEMES:
-    st.session_state["theme_name"] = qp_theme
-elif "theme_name" not in st.session_state or st.session_state["theme_name"] not in THEMES:
-    st.session_state["theme_name"] = "Muted Grey"
+if "theme_name" not in st.session_state or st.session_state["theme_name"] not in THEMES:
+    qp_theme = st.query_params.get("theme")
+    st.session_state["theme_name"] = qp_theme if qp_theme in THEMES else "Muted Grey"
 
 THEME = THEMES[st.session_state["theme_name"]]
 TILE_COLORS = THEME["tiles"]
@@ -148,7 +145,8 @@ def apply_theme_css(t: dict):
             [data-testid="stSelectbox"] > div > div,
             [data-testid="stFileUploaderDropzone"],
             .stButton > button,
-            .stDownloadButton > button {{
+            .stDownloadButton > button,
+            [data-testid="stPopover"] > button {{
                 background-color: {t['widget_bg']} !important;
                 border: 1px solid {t['widget_border']} !important;
                 color: {t['widget_text']} !important;
@@ -158,7 +156,8 @@ def apply_theme_css(t: dict):
             [data-testid="stSelectbox"] > div > div *,
             [data-testid="stFileUploaderDropzone"] *,
             .stButton > button *,
-            .stDownloadButton > button * {{
+            .stDownloadButton > button *,
+            [data-testid="stPopover"] > button * {{
                 color: {t['widget_text']} !important;
             }}
             [data-testid="stFileUploaderDropzone"] button {{
@@ -175,8 +174,14 @@ def apply_theme_css(t: dict):
             }}
             .stButton > button:hover,
             .stDownloadButton > button:hover,
+            [data-testid="stPopover"] > button:hover,
             [data-testid="stFileUploaderDropzone"]:hover {{
                 background-color: {t['widget_hover']} !important;
+            }}
+            [data-testid="stPopoverBody"] {{
+                background-color: {t['container_bg']} !important;
+                border: 1px solid {t['container_border']} !important;
+                color: {t['main_text']} !important;
             }}
             [data-testid="stExpander"] summary,
             [data-testid="stExpander"] details > summary {{
@@ -202,129 +207,7 @@ def apply_theme_css(t: dict):
     )
 
 
-def render_top_right_theme_icon(current_theme: str, theme_colors: dict):
-    """Injects a palette icon button with a theme dropdown just to the left of Share."""
-    options_html = ""
-    for name in THEMES.keys():
-        active = "font-weight:700;" if name == current_theme else ""
-        options_html += (
-            f'<a class="theme-opt" href="?theme={requests.utils.quote(name)}" target="_top" '
-            f'data-theme="{name}" '
-            f'style="display:block;text-decoration:none;padding:7px 12px;cursor:pointer;'
-            f'font-size:13px;border-radius:6px;color:{theme_colors["main_text"]};{active}">'
-            f'{name}</a>'
-        )
-
-    components.html(
-        f"""
-        <script>
-        (function() {{
-            const doc = window.parent.document;
-
-            const oldHost = doc.getElementById('theme-switcher-host');
-            if (oldHost) oldHost.remove();
-
-            const host = doc.createElement('div');
-            host.id = 'theme-switcher-host';
-            host.style.position = 'relative';
-            host.style.display = 'inline-flex';
-            host.style.alignItems = 'center';
-            host.style.marginRight = '8px';
-            host.style.zIndex = '99999';
-
-            host.innerHTML = `
-                <button id="theme-icon-btn" type="button" title="Switch theme" style="
-                    background: {theme_colors['widget_bg']};
-                    color: {theme_colors['widget_text']};
-                    border: 1px solid {theme_colors['widget_border']};
-                    border-radius: 8px;
-                    width: 32px;
-                    height: 32px;
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    cursor: pointer;
-                    font-size: 15px;
-                    line-height: 1;
-                ">🎨</button>
-                <div id="theme-menu" style="
-                    display: none;
-                    position: absolute;
-                    top: 38px;
-                    right: 0;
-                    min-width: 155px;
-                    background: {theme_colors['container_bg']};
-                    color: {theme_colors['main_text']};
-                    border: 1px solid {theme_colors['container_border']};
-                    border-radius: 8px;
-                    padding: 4px;
-                    box-shadow: 0 8px 24px rgba(0,0,0,0.22);
-                ">{options_html}</div>
-            `;
-
-            const toolbarActions = doc.querySelector('[data-testid="stToolbarActions"]');
-            const shareEl = Array.from(doc.querySelectorAll('header button, header a, header span'))
-                .find(el => el.textContent && el.textContent.trim() === 'Share');
-
-            if (shareEl && shareEl.parentElement) {{
-                const target = shareEl.closest('button') || shareEl;
-                target.parentElement.insertBefore(host, target);
-            }} else if (toolbarActions) {{
-                toolbarActions.insertBefore(host, toolbarActions.firstChild);
-            }} else {{
-                host.style.position = 'fixed';
-                host.style.top = '12px';
-                host.style.right = '160px';
-                doc.body.appendChild(host);
-            }}
-
-            const btn = doc.getElementById('theme-icon-btn');
-            const menu = doc.getElementById('theme-menu');
-
-            btn.addEventListener('click', (e) => {{
-                e.preventDefault();
-                e.stopPropagation();
-                menu.style.display = (menu.style.display === 'block') ? 'none' : 'block';
-            }});
-
-            if (!doc.__themeDocClickBound) {{
-                doc.__themeDocClickBound = true;
-                doc.addEventListener('click', (e) => {{
-                    const currentHost = doc.getElementById('theme-switcher-host');
-                    const currentMenu = doc.getElementById('theme-menu');
-                    if (currentHost && currentMenu && !currentHost.contains(e.target)) {{
-                        currentMenu.style.display = 'none';
-                    }}
-                }});
-            }}
-
-            menu.querySelectorAll('.theme-opt').forEach((el) => {{
-                el.addEventListener('mouseenter', () => {{
-                    el.style.background = '{theme_colors['widget_hover']}';
-                    el.style.color = '#FFFFFF';
-                }});
-                el.addEventListener('mouseleave', () => {{
-                    el.style.background = 'transparent';
-                    el.style.color = '{theme_colors['main_text']}';
-                }});
-                el.addEventListener('click', (e) => {{
-                    const chosen = el.getAttribute('data-theme');
-                    try {{
-                        const parentUrl = new URL(window.parent.location.href);
-                        parentUrl.searchParams.set('theme', chosen);
-                        el.setAttribute('href', parentUrl.toString());
-                    }} catch (_) {{}}
-                }});
-            }});
-        }})();
-        </script>
-        """,
-        height=0,
-    )
-
-
 apply_theme_css(THEME)
-render_top_right_theme_icon(st.session_state["theme_name"], THEME)
 
 GUEST_PROFILE = "Guest"
 LEGACY_LOCAL_PARQUET = "macro_log.parquet"
@@ -879,12 +762,24 @@ def edit_day_intake_modal():
         st.rerun()
 
 
-# --- 9. Header & Button ---
-head_col, btn_col = st.columns([3.5, 1.2])
+# --- 9. Header, Theme Popover (next to profile name) & Button ---
+head_col, theme_col, btn_col = st.columns([3.4, 0.55, 1.35], vertical_alignment="center")
 with head_col:
     st.title(f"Daily Macro Dashboard — {selected_profile}")
+with theme_col:
+    with st.popover("🎨", help="Switch theme"):
+        theme_names = list(THEMES.keys())
+        chosen_theme = st.radio(
+            "Theme",
+            options=theme_names,
+            index=theme_names.index(st.session_state["theme_name"]),
+            label_visibility="collapsed",
+        )
+        if chosen_theme != st.session_state["theme_name"]:
+            st.session_state["theme_name"] = chosen_theme
+            st.query_params["theme"] = chosen_theme
+            st.rerun()
 with btn_col:
-    st.write("")
     if st.button(f"Edit Day Intake ({selected_date.strftime('%b %d')})", type="primary", use_container_width=True):
         edit_day_intake_modal()
 
