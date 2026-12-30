@@ -16,7 +16,7 @@ st.set_page_config(page_title="Macro Tracker Dashboard", layout="wide")
 
 # --- 0. Theme Definitions ---
 THEMES = {
-    "Faded Grey": {
+    "Muted Grey": {
         "app_bg": "#B9BBB6",
         "sidebar_bg": "#A6A9A3",
         "sidebar_text": "#111827",
