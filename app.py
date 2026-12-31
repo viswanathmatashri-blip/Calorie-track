@@ -1268,4 +1268,3 @@ components.html(
     """,
     height=92,
 )
-```[cite: 1]
