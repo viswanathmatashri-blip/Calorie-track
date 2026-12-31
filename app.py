@@ -344,7 +344,7 @@ def _gh_headers(token: str | None) -> dict:
 
 def gh_get_file(path: str) -> tuple[bytes | None, str | None]:
     token, repo, branch = _github_cfg()
-    url = f"[https://api.github.com/repos/](https://api.github.com/repos/){repo}/contents/{path}"
+    url = f"https://api.github.com/repos/{repo}/contents/{path}"
     r = requests.get(url, headers=_gh_headers(token), params={"ref": branch}, timeout=15)
     if r.status_code == 404:
         return None, None
@@ -359,7 +359,7 @@ def gh_put_file(path: str, content_bytes: bytes, sha: str | None, note: str) -> 
         return True, sha, "Saved locally (GITHUB_TOKEN not set)."
 
     encoded = base64.b64encode(content_bytes).decode("ascii")
-    url = f"[https://api.github.com/repos/](https://api.github.com/repos/){repo}/contents/{path}"
+    url = f"https://api.github.com/repos/{repo}/contents/{path}"
     headers = _gh_headers(token)
     cur_sha = sha
 
@@ -387,7 +387,7 @@ def gh_delete_file(path: str, sha: str | None, note: str) -> tuple[bool, str]:
         _, sha = gh_get_file(path)
     if not sha:
         return True, "Already absent on GitHub."
-    url = f"[https://api.github.com/repos/](https://api.github.com/repos/){repo}/contents/{path}"
+    url = f"https://api.github.com/repos/{repo}/contents/{path}"
     r = requests.delete(
         url,
         headers=_gh_headers(token),
@@ -676,9 +676,10 @@ def render_macro_dashboard(
 
 # --- 4. Fallback Model List & Prompt Loader ---
 FALLBACK_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite",
 ]
 
 DEFAULT_ANALYZE_PROMPT = (
