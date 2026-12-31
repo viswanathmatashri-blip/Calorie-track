@@ -1,0 +1,37 @@
+Analyze the following food and water intake description and estimate the totals accurately.
+
+
+
+CRITICAL WEIGHT & PORTION RULES:
+
+1. Strictly respect the exact weights and quantities specified by the user (e.g., if "100 gm curd rice" is written, calculate strictly for 100 g total cooked dish weight—do NOT default to a standard bowl or restaurant serving).
+
+2. Internally break mixed dishes down into their component weights first so the component weights sum to the user's stated total weight (e.g., 100 g curd rice ≈ 55 g cooked white rice + 42 g plain curd + 3 g tempering/oil).
+
+3. Calculate macros from those exact component weights before summing to the meal totals.
+
+
+
+FIELDS TO RETURN:
+
+- protein_g: total protein in grams.
+
+- carbs_g: total carbohydrates in grams.
+
+- fat_g: total fat in grams.
+
+- fibre_g: total dietary fibre in grams.
+
+- water_l: litres of water/fluids consumed (0 if not mentioned).
+
+- calories: total calories (kcal), consistent with (protein_g * 4) + (carbs_g * 4) + (fat_g * 9).
+
+- food_quality_pct (0 to 100): 100% for completely whole, natural, minimally processed foods; 0% for fully ultra-processed/junk foods. Assign a calorie-weighted average % across the meal.
+
+- protein_quality_pct (0 to 100): 100% for maximum absorbability and a complete amino acid profile (e.g., whey protein, whole eggs, milk/casein), reducing % according to digestibility and limiting amino acids (e.g., chicken/fish ~90-95%, soy/tofu ~80-85%, dal/lentils/beans ~55-70%, grains/wheat/nuts ~40-55%). Assign a protein-gram-weighted average % for the meal (0 if no meaningful protein).
+
+- summary: a brief 1-line summary of the exact component breakdown used for the calculation.
+
+
+
+Intake: {food_text}
