@@ -242,6 +242,7 @@ apply_theme_css(THEME)
 
 GUEST_PROFILE = "Guest"
 LEGACY_LOCAL_PARQUET = "macro_log.parquet"
+PROMPT_FILE = "prompt.txt"
 EXPECTED_COLS = [
     "Date",
     "Protein",
@@ -672,13 +673,39 @@ def render_macro_dashboard(
         render_tile("Water", f"{stats['Water']:.2f} L", delta)
 
 
-# --- 4. Fallback Model List ---
+# --- 4. Fallback Model List & Prompt Loader ---
 FALLBACK_MODELS = [
-    "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
-    "gemini-4-hydrogen",
-    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
 ]
+
+DEFAULT_ANALYZE_PROMPT = (
+    "Analyze the following food and water intake description. Strictly respect the exact weights/quantities "
+    "specified (e.g., if '100 gm' is written, calculate strictly for 100 g total cooked dish weight, NOT a full bowl/serving).\n"
+    "Break down mixed dishes into approximate ingredient weights internally before summing totals for:\n"
+    "- protein_g, carbs_g, fat_g, fibre_g, water_l (litres of water/fluids consumed; 0 if not mentioned), and total calories.\n"
+    "- food_quality_pct (0 to 100): 100% if completely whole, natural, minimally processed foods; "
+    "0% if fully ultra-processed/junk food. Assign a calorie-weighted % across the meal.\n"
+    "- protein_quality_pct (0 to 100): 100% for maximum absorbability & complete amino acid profile "
+    "(e.g., whey protein, whole eggs, milk/casein), reducing % according to lower bioavailability/digestibility "
+    "and limiting amino acids (e.g., chicken/fish ~90-95%, soy/tofu ~80-85%, dal/lentils/beans ~55-70%, grains/wheat/nuts ~40-55%). "
+    "Assign a protein-gram-weighted average % for the meal (0 if no meaningful protein).\n"
+    "- summary: a brief 1-line summary of the breakdown.\n\n"
+    "Intake: {food_text}"
+)
+
+
+def load_prompt_template(path: str = PROMPT_FILE) -> str:
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                content = f.read().strip()
+            if content:
+                return content
+        except Exception:
+            pass
+    return DEFAULT_ANALYZE_PROMPT
 
 
 # --- 5. Pydantic Schemas ---
@@ -714,18 +741,12 @@ if not api_key:
 
 def analyze_food(food_text: str, key: str) -> MacroEstimate:
     client = genai.Client(api_key=key)
-    prompt = (
-        "Analyze the following food and water intake description and estimate the totals for:\n"
-        "- protein_g, carbs_g, fat_g, fibre_g, water_l (litres of water/fluids consumed; 0 if not mentioned), and total calories.\n"
-        "- food_quality_pct (0 to 100): 100% if completely whole, natural, minimally processed foods; "
-        "0% if fully ultra-processed/junk food. Assign a weighted % across the meal.\n"
-        "- protein_quality_pct (0 to 100): 100% for maximum absorbability & complete amino acid profile "
-        "(e.g., whey protein, whole eggs, milk/casein), reducing % according to lower bioavailability/digestibility "
-        "and limiting amino acids (e.g., chicken/fish ~90-95%, soy/tofu ~80-85%, dal/lentils/beans ~55-70%, grains/wheat/nuts ~40-55%). "
-        "Assign a protein-gram-weighted average % for the meal (0 if no meaningful protein).\n"
-        "- summary: a brief 1-line summary of the breakdown.\n\n"
-        f"Intake: {food_text}"
-    )
+    template = load_prompt_template()
+    if "{food_text}" in template:
+        prompt = template.format(food_text=food_text)
+    else:
+        prompt = f"{template}\n\nIntake: {food_text}"
+
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=MacroEstimate,
@@ -752,6 +773,7 @@ def estimate_food_quick(food_text: str, key: str) -> QuickMacroEstimate:
     client = genai.Client(api_key=key)
     prompt = (
         "Estimate approximate calories and macros for the food/drink description below WITHOUT logging it. "
+        "Strictly respect any explicit gram/ml weights given. "
         "Return protein_g, carbs_g, fat_g, fibre_g, water_l, calories, concise notes, and a list of "
         "specific assumptions (portion sizes, raw vs cooked weight, oil/cooking method, brand/type).\n\n"
         f"Food: {food_text}"
